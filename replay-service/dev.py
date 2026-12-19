@@ -1,0 +1,54 @@
+"""Runs web app, dispatcher and two sandboxes locally without Docker (no isolation, only for development).
+
+python dev.py [--port 8090] [--data DIR]      needs Flask; engines are looked up in <data>/engines/<rev8>/
+
+On Windows the engine directory of the existing build is linked automatically (RTTR_BUILD, revision WINDOWS_REV).
+"""
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WINDOWS_BUILD = os.environ.get("RTTR_BUILD") or r"C:\RTTR\s25client-replay\build"
+WINDOWS_REV = "ef9709b6"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", default="8090")
+    ap.add_argument("--data", default=os.path.join(tempfile.gettempdir(), "rttr-replay-service"),
+                    help="outside of synchronised folders: on Windows it contains a link to the RTTR build")
+    args = ap.parse_args()
+    data = os.path.abspath(args.data)
+    engines, spools = os.path.join(data, "engines"), [os.path.join(data, "spool", n) for n in "12"]
+    for d in [engines, *spools]:
+        os.makedirs(d, exist_ok=True)
+    env = dict(os.environ, DATA_DIR=data, ENGINES_DIR=engines, SPOOL_DIRS=",".join(spools), PYTHONUNBUFFERED="1",
+               ANALYZER_DIR=os.path.join(HERE, "..", "replay-analyzer"))
+    if os.name == "nt" and os.path.isdir(WINDOWS_BUILD):
+        target = os.path.join(engines, WINDOWS_REV)
+        os.makedirs(target, exist_ok=True)
+        if not os.path.exists(os.path.join(target, "bin")):  # exe and data share one directory on Windows
+            subprocess.run(["cmd", "/c", "mklink", "/J", os.path.join(target, "bin"), WINDOWS_BUILD], check=True)
+        with open(os.path.join(target, "engine.json"), "w", encoding="utf-8") as f:
+            f.write('{"commit_date": "2026-11-05"}')
+        env["PATH"] = r"C:\msys64\ucrt64\bin;" + env["PATH"]
+    run = lambda *cmd, **extra: subprocess.Popen([sys.executable, *cmd], cwd=os.path.join(HERE, "web"),  # noqa: E731
+                                                 env={**env, **extra})
+    procs = [run("-m", "flask", "--app", "app", "run", "--port", args.port), run("dispatcher.py")]
+    procs += [run(os.path.join(HERE, "sandbox", "runner.py"), "--loop", SPOOL_DIR=s) for s in spools]
+    try:
+        while all(p.poll() is None for p in procs):
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for p in procs:
+            p.terminate()
+
+
+if __name__ == "__main__":
+    main()

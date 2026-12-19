@@ -1,0 +1,24 @@
+diff --git a/include/kaguya/config.hpp b/include/kaguya/config.hpp
+index e7825d1..ad641f4 100644
+--- a/include/kaguya/config.hpp
++++ b/include/kaguya/config.hpp
+@@ -5,6 +5,7 @@
+ #pragma once
+ 
+ #include <string>
++#include <cstdint> // GCC 16: fixed-width ints no longer transitively included
+ extern "C" {
+ #include <lua.h>
+ #include <lauxlib.h>
+diff --git a/include/kaguya/type.hpp b/include/kaguya/type.hpp
+index 962d67e..0fb88f0 100644
+--- a/include/kaguya/type.hpp
++++ b/include/kaguya/type.hpp
+@@ -7,6 +7,7 @@
+ 
+ #include <string>
+ #include <cstring>
++#include <cstdint> // GCC 16: int64_t no longer transitively included
+ 
+ #include "kaguya/config.hpp"
+ #include "kaguya/optional.hpp"

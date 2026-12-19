@@ -1,0 +1,33 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: replay-service
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -r web/requirements.txt
+      - run: python -m compileall -q . ../replay-analyzer ../map-analysis
+      - run: python -m unittest discover -s tests
+      - name: Compose files
+        run: |
+          docker compose config -q
+          DOMAIN=example.org ACME_EMAIL=test@example.org docker compose -f compose.yml -f compose.https.yml config -q
+      - name: Proxy configuration
+        run: |
+          docker build -t proxy proxy
+          docker run --rm --tmpfs /tmp proxy -t
+          docker run --rm --tmpfs /tmp -e DOMAIN=example.org -e ACME_EMAIL=test@example.org proxy -t

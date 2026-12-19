@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}RTTR Replay-Analyse{% endblock %}</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+{% block head %}{% endblock %}
+</head>
+<body>
+<header><a href="/">RTTR Replay-Analyse</a></header>
+<main>{% block main %}{% endblock %}</main>
+<footer>Inoffizielles Werkzeug für <a href="https://www.rttr.info/" rel="noreferrer">Return to the Roots</a>.</footer>
+</body>
+</html>

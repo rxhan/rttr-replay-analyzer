@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Auswertung – RTTR Replay-Analyse{% endblock %}
+{% block head %}<script src="{{ url_for('static', filename='job.js') }}" defer></script>{% endblock %}
+{% block main %}
+<h1 id="title">Auswertung</h1>
+<div id="job" data-id="{{ job_id }}" data-keep="{{ keep_days }}">
+  <section class="panel" id="state" aria-live="polite">
+    <p id="status">Status wird geladen …</p>
+    <progress id="bar" max="100" aria-label="Fortschritt" hidden></progress>
+    <p id="detail" class="note"></p>
+  </section>
+  <div id="reports"></div>
+  <p id="files" class="note"></p>
+  <div class="actions">
+    <button id="copy" type="button">Link kopieren</button>
+    <button id="delete" type="button" hidden>Auswertung löschen</button>
+  </div>
+  <p id="error" class="error" role="alert" hidden></p>
+</div>
+{% endblock %}

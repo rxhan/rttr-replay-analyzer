@@ -1,0 +1,40 @@
+diff --git a/libs/s25main/GamePlayer.h b/libs/s25main/GamePlayer.h
+index 35207d77f..18095fd2b 100644
+--- a/libs/s25main/GamePlayer.h
++++ b/libs/s25main/GamePlayer.h
+@@ -181,6 +181,9 @@ public:
+         ware_list.remove(&ware);
+     }
+     bool IsWareRegistred(const Ware& ware);
++    /// replay-stats: read-only access to all wares of this player
++    const std::list<Ware*>& GetWareList() const { return ware_list; }
++    const std::list<RoadSegment*>& GetRoads() const { return roads; }
+     bool IsWareDependent(const Ware& ware);
+ 
+     /// Fügt Waren zur Inventur hinzu
+diff --git a/libs/s25main/buildings/nobUsual.h b/libs/s25main/buildings/nobUsual.h
+index adb25ecdc..a5803c59e 100644
+--- a/libs/s25main/buildings/nobUsual.h
++++ b/libs/s25main/buildings/nobUsual.h
+@@ -110,6 +110,7 @@ public:
+     bool IsProductionDisabledVirtual() const { return disableProductionVirtual; }
+     /// Fragt ab, ob Produktion ausgeschaltet ist (real)
+     bool IsProductionDisabled() const { return disableProduction; }
++    bool IsOutOfResources() const { return outOfRessourcesMsgSent; }
+     /// Called when there are no more resources
+     void OnOutOfResources();
+     /// Fängt an NICHT zu arbeiten (wird gemessen fürs Ausrechnen der Produktivität)
+diff --git a/libs/s25main/network/GameClient.cpp b/libs/s25main/network/GameClient.cpp
+index 9a775dd61..010321b6d 100644
+--- a/libs/s25main/network/GameClient.cpp
++++ b/libs/s25main/network/GameClient.cpp
+@@ -1795,7 +1795,8 @@ unsigned GameClient::GetLastReplayGF() const
+ bool GameClient::AddGC(gc::GameCommandPtr gc)
+ {
+     // Nicht in der Pause oder wenn er besiegt wurde
+-    if(framesinfo.isPaused || GetPlayer(GetPlayerId()).IsDefeated() || IsReplayModeOn())
++    // replay-stats: headless replay without a client game -> behave like replay mode (no command)
++    if(!game || framesinfo.isPaused || GetPlayer(GetPlayerId()).IsDefeated() || IsReplayModeOn())
+         return false;
+ 
+     gameCommands_.push_back(gc);

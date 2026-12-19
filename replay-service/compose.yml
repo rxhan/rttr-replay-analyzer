@@ -1,0 +1,121 @@
+# Start:          docker compose up -d --build
+# Versions are built on demand; by hand: docker compose exec builder bash /opt/engine/build_engine.sh <revision>
+name: rttr-replays
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+
+x-sandbox: &sandbox
+  <<: *hardened
+  image: rttr-replays-sandbox
+  build:
+    context: sandbox
+    additional_contexts: {analyzer: ../replay-analyzer}
+  network_mode: none        # no network at all
+  tmpfs: ["/tmp:size=512m,mode=1777"]
+  mem_limit: ${SANDBOX_MEMORY:-2g}
+  memswap_limit: ${SANDBOX_MEMORY:-2g}
+  cpus: 1.5
+  cpu_shares: 512           # the web page goes first
+  pids_limit: 64
+
+services:
+  # The only way in: limits, buffering, HTTPS
+  proxy:
+    <<: *hardened
+    image: rttr-replays-proxy
+    build: proxy
+    ports: ["${BIND:-127.0.0.1:8080}:8080"]
+    networks: [edge, inner]
+    depends_on: [web, upload]
+    ulimits: {nofile: 16384}
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    mem_limit: 512m
+    pids_limit: 32
+    environment:
+      DOMAIN: ${DOMAIN:-}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes: ["proxy:/var/spool/proxy"]
+    healthcheck:
+      test: ["CMD", "curl", "-so", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+
+  web: &web
+    <<: *hardened
+    image: rttr-replays-web
+    build: web
+    networks: [inner]       # no way out, reachable only from the proxy
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    mem_limit: 768m
+    pids_limit: 128
+    environment:
+      KEEP_DAYS: ${KEEP_DAYS:-30}
+      JOBS_PER_HOUR: ${JOBS_PER_HOUR:-10}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-64}
+      TRUST_PROXY: 1
+      TMPDIR: /data/tmp     # uploads while they are read
+    volumes: ["data:/data", "engines:/engines:ro"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=5)"]
+      interval: 30s
+
+  # Same program, only for POST /api/jobs: large uploads must not hold up the pages
+  upload:
+    <<: *web
+
+  dispatcher:
+    <<: *hardened
+    image: rttr-replays-web
+    command: ["python", "dispatcher.py"]
+    depends_on: [web]
+    network_mode: none
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    mem_limit: 512m
+    pids_limit: 32
+    environment:
+      KEEP_DAYS: ${KEEP_DAYS:-30}
+      SPOOL_DIRS: /spool/1,/spool/2
+    volumes: ["data:/data", "engines:/engines:ro", "requests:/requests", "spool1:/spool/1", "spool2:/spool/2"]
+
+  # One sandbox = one analysis at a time. Each exits after its job and is restarted clean.
+  sandbox1:
+    <<: *sandbox
+    volumes: ["spool1:/spool", "engines:/engines:ro"]
+  sandbox2:
+    <<: *sandbox
+    volumes: ["spool2:/spool", "engines:/engines:ro"]
+
+  # Needs the network (GitHub), but sees neither database nor replays
+  builder:
+    <<: *hardened
+    image: rttr-replays-builder
+    build: engine
+    networks: [build]
+    entrypoint: ["bash", "/opt/engine/watch.sh"]
+    tmpfs: ["/tmp:size=1g,mode=1777,exec"]
+    mem_limit: ${BUILD_MEMORY:-5g}
+    cpu_shares: 256         # analyses go first
+    pids_limit: 512
+    environment:
+      BUILDS_PER_DAY: ${BUILDS_PER_DAY:-10}
+    volumes: ["engines:/engines", "requests:/requests", "buildcache:/cache"]
+
+networks:
+  edge: {enable_ipv6: true} # otherwise all IPv6 visitors would share one address
+  inner: {internal: true}
+  build:
+
+volumes:
+  data:
+  proxy:
+  engines:
+  buildcache:
+  requests:
+  # In memory, limited in size: the only place the sandboxes can write to besides /tmp
+  spool1: &spool
+    driver_opts: {type: tmpfs, device: tmpfs, o: "size=768m,uid=10001,gid=10001,mode=0700"}
+  spool2: *spool

@@ -1,0 +1,187 @@
+"""Run: python -m unittest discover -s tests     (needs Flask, no engine and no Docker)"""
+import gzip
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+
+TMP = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+os.environ.update(DATA_DIR=os.path.join(TMP.name, "data"), ENGINES_DIR=os.path.join(TMP.name, "engines"),
+                  SPOOL_DIRS=os.path.join(TMP.name, "spool"),
+                  REQUESTS_DIR=os.path.join(TMP.name, "requests"), SETTLE_SECONDS="0", JOBS_PER_HOUR="5", MAX_FILES="3", MIN_FREE_MB="0")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web"))
+import app as web  # noqa: E402
+import dispatcher  # noqa: E402
+import store  # noqa: E402
+
+ENGINES, SPOOL = store.ENGINES, dispatcher.SPOOLS[0]
+os.makedirs(dispatcher.REQUESTS)
+
+
+def rpl(rev=b"aaaaaaaa", major=8, tail=b"x"):
+    return b"RTTRRP2" + bytes([major, 4]) + rev + tail
+
+
+def put(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+
+
+class ServiceTest(unittest.TestCase):
+    def setUp(self):
+        self.c = web.app.test_client()
+        put(os.path.join(ENGINES, "aaaaaaaa", "engine.json"), b'{"commit_date": "2026-11-05T00:00:00"}')
+        with store.connect() as db:
+            db.execute("DELETE FROM jobs")
+        self.slot = dispatcher.Slot(SPOOL)
+
+    def upload(self, *files, ip="1.2.3.4"):
+        return self.c.post("/api/jobs", data={"replays": [(io.BytesIO(d), n) for n, d in files]},
+                           environ_base={"REMOTE_ADDR": ip})
+
+    def status(self, job_id):
+        return self.c.get("/api/jobs/" + job_id).json
+
+    def tick(self):
+        with store.connect() as db:
+            dispatcher.check_engines(db)
+            self.slot.tick(db)
+
+    def answer(self, reports, token=None, **files):
+        """What a sandbox would leave behind."""
+        with open(os.path.join(SPOOL, "in", "job.json"), encoding="utf-8") as f:
+            token = token or json.load(f)["token"]
+        for n, body in files.items():
+            put(os.path.join(SPOOL, "out", n[1:] + ".html"), body)
+        put(os.path.join(SPOOL, "out", "result.json"),
+            json.dumps({"token": token, "ok": True, "error": None, "reports": reports}).encode())
+
+    def test_whole_run(self):
+        r = self.upload(("teil 2.rpl", rpl(tail=b"2")), ("teil 1.rpl", rpl(tail=b"1")), ("kopie.rpl", rpl(tail=b"1")))
+        self.assertEqual(r.status_code, 201)
+        job = r.json["id"]
+        self.assertEqual(self.status(job)["files"], ["teil 2.rpl", "teil 1.rpl"])  # duplicate dropped
+        self.tick()
+        self.assertEqual(self.status(job)["status"], "running")
+        self.assertTrue(os.path.isfile(os.path.join(SPOOL, "in", "1", "teil 1.rpl")))
+        self.answer([{"file": "0.html", "map": "<b>Karte", "parts": ["teil 1.rpl", "teil 2.rpl"], "duration_min": 90,
+                      "players": ["A"], "warnings": [], "async_parts": [], "unknown": "x"},
+                     {"map": "B", "parts": ["b.rpl"], "error": "kaputt"}], _0=b"<h1>Report</h1>")
+        self.tick()
+        s = self.status(job)
+        self.assertEqual((s["status"], len(s["reports"])), ("done", 2))
+        self.assertNotIn("unknown", s["reports"][0])
+        self.assertIsNone(s["reports"][1]["url"])
+        self.assertFalse(os.path.exists(store.upload_dir(job)))
+        self.assertEqual(os.listdir(SPOOL), [])
+        page = self.c.get(s["reports"][0]["url"] + "?download=1")
+        self.assertEqual(page.data, b"<h1>Report</h1>")
+        raw = self.c.get(s["reports"][0]["url"], headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(gzip.decompress(raw.data), page.data)
+        self.assertEqual((raw.headers["Content-Encoding"], page.headers.get("Content-Encoding")), ("gzip", None))
+        self.assertIn("sandbox", page.headers["Content-Security-Policy"])
+        self.assertIn("teil 1_gesamt.html", page.headers["Content-Disposition"])
+        self.assertEqual(self.c.delete("/api/jobs/" + job, headers={"X-Delete-Token": "x"}).status_code, 403)
+        self.assertEqual(self.c.delete("/api/jobs/" + job, headers={"X-Delete-Token": r.json["delete_token"]}).status_code, 204)
+        self.assertEqual(self.c.get(s["reports"][0]["url"]).status_code, 404)
+
+    def test_rejects(self):
+        before = os.listdir(os.path.join(store.DATA, "uploads"))
+        for files in ([("a.rpl", b"hello")], [("a.rpl", rpl(major=6))], [("a.rpl", rpl(rev=b"../../xx"))],
+                      [(f"{i}.rpl", rpl(tail=bytes([i]))) for i in range(4)], []):
+            self.assertEqual(self.upload(*files).status_code, 400, files)
+        self.assertEqual(os.listdir(os.path.join(store.DATA, "uploads")), before)  # nothing left behind
+
+    def test_names(self):
+        for raw, want in (("../../etc/passwd", "passwd.rpl"), ("C:\\x\\Spiel ä.RPL", "Spiel ä.rpl"), ("..rpl", "replay-1.rpl"),
+                          ("<img src=x>.rpl", "_img src_x_.rpl"), ("a" * 300 + ".rpl", "a" * 60 + ".rpl")):
+            self.assertEqual(web.clean_name(raw, 0), want)
+
+    def test_rate_limit(self):
+        for i in range(5):
+            self.assertEqual(self.upload((f"{i}.rpl", rpl(tail=bytes([i])))).status_code, 201)
+        self.assertEqual(self.upload(("x.rpl", rpl())).status_code, 429)
+        self.assertEqual(self.upload(("x.rpl", rpl()), ip="9.9.9.9").status_code, 201)
+
+    def test_rate_limit_with_parallel_uploads(self):
+        with ThreadPoolExecutor(12) as ex:
+            codes = list(ex.map(lambda i: web.app.test_client().post(
+                "/api/jobs", data={"replays": [(io.BytesIO(rpl(tail=bytes([i]))), "a.rpl")]},
+                environ_base={"REMOTE_ADDR": "5.5.5.5"}).status_code, range(12)))
+        self.assertEqual((codes.count(201), codes.count(429)), (5, 7))
+        with store.connect() as db:
+            known = {r["id"] for r in db.execute("SELECT id FROM jobs")}
+        self.assertEqual(known - set(os.listdir(os.path.join(store.DATA, "uploads"))), set())
+
+    def test_other_sites_cannot_upload(self):
+        r = self.c.post("/api/jobs", data={"replays": [(io.BytesIO(rpl()), "a.rpl")]},
+                        headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_fair_queue(self):
+        a = [self.upload(("a.rpl", rpl(tail=bytes([i])))).json["id"] for i in range(3)]
+        b = [self.upload(("b.rpl", rpl(tail=bytes([i]))), ip="2.2.2.2").json["id"] for i in range(2)]
+        with store.connect() as db:
+            self.assertEqual([j["id"] for j in store.queue(db)], [a[0], b[0], a[1], b[1], a[2]])
+        self.tick()  # a[0] is running now and still counts for its visitor
+        self.assertEqual([self.status(j)["ahead"] for j in (b[0], a[1], b[1], a[2])], [0, 1, 2, 3])
+
+    def test_waits_for_engine(self):
+        good = self.upload(("a.rpl", rpl(rev=b"bbbbbbbb", major=7))).json["id"]
+        bad = self.upload(("a.rpl", rpl(rev=b"cccccccc"))).json["id"]
+        self.tick()
+        self.assertEqual(self.status(good)["status"], "waiting_engine")
+        self.assertEqual(sorted(os.listdir(dispatcher.REQUESTS)), ["bbbbbbbb", "cccccccc"])
+        put(os.path.join(ENGINES, "bbbbbbbb", "engine.json"), b"{}")
+        put(os.path.join(ENGINES, "cccccccc.failed"), b"nicht offiziell")
+        self.tick()
+        self.assertEqual(self.status(good)["status"], "running")
+        self.assertEqual((self.status(bad)["status"], self.status(bad)["error"]), ("failed", "nicht offiziell"))
+        self.assertEqual(self.upload(("a.rpl", rpl(rev=b"cccccccc"))).status_code, 400)
+
+    def test_stale_and_hostile_results(self):
+        job = self.upload(("a.rpl", rpl())).json["id"]
+        self.tick()
+        self.answer([{"file": "0.html"}], token="old", _0=b"x")
+        self.tick()
+        self.assertEqual(self.status(job)["status"], "running")  # answer of an earlier job is ignored
+        self.answer([{"file": "../../secret"}, 5, {"file": "0.html", "players": {"a": 1}, "duration_min": "9"}])
+        self.tick()
+        self.assertEqual(self.status(job)["status"], "failed")
+
+    @unittest.skipUnless(os.name == "posix", "needs symbolic links")
+    def test_links_are_not_followed(self):
+        secret = os.path.join(TMP.name, "secret")
+        put(secret, b"secret")
+        job = self.upload(("a.rpl", rpl())).json["id"]
+        self.tick()
+        self.answer([{"file": "0.html"}])
+        os.symlink(secret, os.path.join(SPOOL, "out", "0.html"))
+        self.tick()
+        self.assertEqual(self.status(job)["status"], "failed")
+        os.symlink(TMP.name, os.path.join(SPOOL, "out"))
+        self.slot.clear()
+        self.assertTrue(os.path.exists(secret))
+
+    def test_deleted_while_running(self):
+        r = self.upload(("a.rpl", rpl())).json
+        self.tick()
+        self.c.delete("/api/jobs/" + r["id"], headers={"X-Delete-Token": r["delete_token"]})
+        self.tick()
+        self.assertIsNone(self.slot.job)
+
+    def test_cleanup(self):
+        job = self.upload(("a.rpl", rpl())).json["id"]
+        with store.connect() as db:
+            db.execute("UPDATE jobs SET created=created-?", (40 * 86400,))
+            dispatcher.cleanup(db)
+        self.assertEqual(self.c.get("/j/" + job).status_code, 404)
+        self.assertFalse(os.path.exists(store.upload_dir(job)))
+
+
+if __name__ == "__main__":
+    unittest.main()

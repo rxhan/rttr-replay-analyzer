@@ -1,0 +1,8 @@
+# Separate copy of the service for load tests, see README. Shares only the built engines (read-only use).
+services:
+  proxy:
+    ports: !override ["${LOAD_BIND:-127.0.0.1:8456}:8080"]
+  builder:
+    profiles: [off]
+volumes:
+  engines: {external: true, name: rttr-replays_engines}

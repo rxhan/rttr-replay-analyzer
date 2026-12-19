@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RTTR Replay-Analyse</title>
+<style>
+.viz-root {
+  color-scheme: light;
+  --surface-0: #f6f6f4; --surface-1: #ffffff; --border: #e3e3e0; --grid: #ececea;
+  --text-primary: #191919; --text-secondary: #666666; --muted-mark: #cfcfcc;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+  --seq-0: #f0f6fe; --seq-1: #cce3fd; --seq-2: #9dc8f7; --seq-3: #6aabf1; --seq-4: #338ced; --seq-5: #2370cd; --seq-6: #0f4a96;
+  --good: #0a7d2c; --warn: #b26b00; --info: #5a5a5a;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) .viz-root {
+    color-scheme: dark;
+    --surface-0: #111111; --surface-1: #191919; --border: #2e2e2e; --grid: #262626;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --muted-mark: #444444;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+    --seq-0: #1d2530; --seq-1: #0e3d7e; --seq-2: #0f4a96; --seq-3: #1b64be; --seq-4: #2370cd; --seq-5: #338ced; --seq-6: #84b9f3;
+    --good: #4cc26a; --warn: #e0a030; --info: #9c9c9c;
+  }
+}
+:root[data-theme="dark"] .viz-root {
+  color-scheme: dark;
+  --surface-0: #111111; --surface-1: #191919; --border: #2e2e2e; --grid: #262626;
+  --text-primary: #efefef; --text-secondary: #9c9c9c; --muted-mark: #444444;
+  --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+  --seq-0: #1d2530; --seq-1: #0e3d7e; --seq-2: #0f4a96; --seq-3: #1b64be; --seq-4: #2370cd; --seq-5: #338ced; --seq-6: #84b9f3;
+  --good: #4cc26a; --warn: #e0a030; --info: #9c9c9c;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.viz-root { background: var(--surface-0); color: var(--text-primary); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; min-height: 100vh; padding: 28px 20px 60px; }
+.wrap { max-width: 1180px; margin: 0 auto; }
+h1 { font-size: 26px; margin: 0 0 4px; font-weight: 650; }
+h2 { font-size: 18px; margin: 36px 0 4px; font-weight: 620; }
+.sub { color: var(--text-secondary); margin: 0 0 14px; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 18px; }
+.kpi .v { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.kpi .l { color: var(--text-secondary); font-size: 12.5px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { color: var(--text-secondary); font-weight: 550; font-size: 12.5px; cursor: pointer; user-select: none; }
+th:first-child, td:first-child { text-align: left; }
+td.tags { text-align: left; white-space: normal; }
+.scroll { overflow-x: auto; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 7px; vertical-align: -1px; }
+.tag { display: inline-block; border: 1px solid var(--border); border-radius: 999px; padding: 1px 9px; font-size: 12px; margin: 0 4px 4px 0; background: var(--surface-0); }
+.players { display: grid; grid-template-columns: repeat(auto-fill, minmax(350px, 1fr)); gap: 14px; }
+.pc h3 { margin: 0 0 2px; font-size: 16px; }
+.pc .meta { color: var(--text-secondary); font-size: 12.5px; margin-bottom: 10px; }
+.bars { display: grid; grid-template-columns: 82px 1fr 30px; gap: 5px 8px; align-items: center; font-size: 12.5px; margin: 8px 0 12px; }
+.bars .track { height: 8px; background: var(--grid); border-radius: 4px; overflow: hidden; }
+.bars .fill { height: 100%; border-radius: 4px; }
+.bars .num { text-align: right; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+ul.hints { list-style: none; padding: 0; margin: 0; font-size: 13px; }
+ul.hints li { padding: 5px 0 5px 22px; position: relative; border-top: 1px solid var(--grid); }
+ul.hints li::before { position: absolute; left: 2px; top: 5px; font-weight: 700; }
+ul.hints li.good::before { content: "✓"; color: var(--good); }
+ul.hints li.warn::before { content: "!"; color: var(--warn); left: 6px; }
+ul.hints li.info::before { content: "i"; color: var(--info); left: 6px; font-style: italic; font-family: Georgia, serif; }
+.lvl { font-size: 11px; color: var(--text-secondary); }
+.minor { color: var(--text-secondary); font-size: 12.5px; }
+svg text { fill: var(--text-secondary); font-size: 11px; }
+svg .lbl { fill: var(--text-primary); font-size: 12px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; margin: 6px 0 10px; }
+.controls { display: flex; gap: 10px; align-items: center; margin: 6px 0 10px; flex-wrap: wrap; font-size: 13px; }
+select, button { font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; }
+#tip { position: fixed; pointer-events: none; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font-size: 12.5px; box-shadow: 0 4px 16px rgba(0,0,0,.15); display: none; z-index: 10; max-width: 300px; }
+#tip b { font-weight: 620; }
+.chat td { white-space: normal; text-align: left; }
+.theme { position: absolute; top: 16px; right: 20px; }
+details summary { cursor: pointer; color: var(--text-secondary); margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="viz-root">
+<button class="theme" id="themeBtn" title="Hell/Dunkel umschalten">◐</button>
+<div class="wrap" id="app"></div>
+<div id="tip"></div>
+</div>
+<script>
+const D = /*__DATA__*/null;
+const GF_PER_MIN = 1200;
+const $ = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstChild; };
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// Colour follows the in-game slot (a player and the AI that took over the slot share it); cslot = raw palette index
+const cslot = (i) => `var(--s${(i % 8) + 1})`;
+const col = (id) => cslot(byslot[id] ? byslot[id].color : id);
+const fmtT = (gf) => { const m = gf / GF_PER_MIN; return m >= 60 ? `${Math.floor(m/60)}:${String(Math.floor(m%60)).padStart(2,'0')} h` : `${Math.round(m)} min`; };
+const P = D.players;
+const byslot = Object.fromEntries(P.map(p => [p.slot, p]));
+const pname = (s) => s == null ? 'unbekannt' : (byslot[s] ? byslot[s].name : `Spieler ${s}`);
+const sw = (id) => `<span class="sw" style="background:${col(id)}"></span>`;
+const swc = (i) => `<span class="sw" style="background:${cslot(i)}"></span>`;
+const multi = D.segments.length > 1;
+// vertical markers where a new replay part starts
+function segMarks(svg, x, y0, y1) { D.segments.slice(1).forEach((sg, i) => { const xx = x(sg.start_gf);
+  el('line', {x1: xx, x2: xx, y1: y0, y2: y1, stroke: 'var(--text-secondary)', 'stroke-dasharray': '3 3', 'stroke-width': 1}, svg);
+  const t = el('text', {x: xx + 4, y: y0 + 9}, svg); t.textContent = `Teil ${i + 2}`; }); }
+const activeIn = (p, gf) => p.spans.some(([a, b]) => a <= gf && gf <= b);
+const tip = document.getElementById('tip');
+function showTip(ev, html) { tip.innerHTML = html; tip.style.display = 'block'; const r = tip.getBoundingClientRect();
+  let x = ev.clientX + 14, y = ev.clientY + 14; if (x + r.width > innerWidth - 8) x = ev.clientX - r.width - 14; if (y + r.height > innerHeight - 8) y = ev.clientY - r.height - 14;
+  tip.style.left = x + 'px'; tip.style.top = y + 'px'; }
+function hideTip() { tip.style.display = 'none'; }
+document.getElementById('themeBtn').onclick = () => { const r = document.documentElement; const dark = r.dataset.theme ? r.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; r.dataset.theme = dark ? 'light' : 'dark'; };
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+function svgBox(w, h) { return el('svg', {viewBox: `0 0 ${w} ${h}`, width: '100%', style: 'display:block'}); }
+const app = document.getElementById('app');
+const add = (h) => { const n = $(h); app.appendChild(n); return n; };
+const T0 = D.start_gf, T1 = D.end_gf;
+const dateStr = D.saved ? new Date(D.saved).toLocaleString('de-DE') : '';
+
+// ---------- Header ----------
+add(`<div><h1>Replay-Analyse: ${esc(D.map)}</h1>
+<p class="sub">${multi ? `${D.segments.length} zusammengefasste Replays` : esc(D.file)} · aufgezeichnet ${esc(dateStr)} · RTTR ${esc(D.version)} (${esc(D.revision)})${D.map_type === 'Savegame' ? ` · Replay startet aus einem Spielstand bei Spielzeit ${fmtT(T0)}` : ''}</p></div>`);
+if (multi) add(`<div class="card minor"><b>Teile:</b> ${D.segments.map((sg, i) => `Teil ${i + 1}: ${esc(sg.file)} (${fmtT(sg.start_gf)} – ${fmtT(sg.end_gf)}${sg.map_type === 'Savegame' ? ', aus Spielstand' : ''}${sg.dropped ? `, ${sg.dropped} Befehle nach dem Speicherpunkt verworfen` : ''})`).join(' · ')}
+  ${D.warnings.length ? `<div style="margin-top:6px">${D.warnings.map(w => '⚠ ' + esc(w)).join('<br>')}</div>` : ''}</div>`);
+const totalAttacks = P.reduce((a, p) => a + p.attack_count, 0);
+const totalCmd = P.reduce((a, p) => a + p.actions, 0);
+const kp = add(`<div class="kpis"></div>`);
+[[`${Math.round(D.duration_min)} min`, `Replay-Dauer (${fmtT(T0)} bis ${fmtT(T1)})`], [P.length, multi && P.length !== new Set(P.map(p => p.game_slot)).size ? `Spieler (${new Set(P.map(p => p.game_slot)).size} Slots)` : 'Spieler'], [totalCmd.toLocaleString('de-DE'), 'Aktionen'],
+ [P.reduce((a, p) => a + p.buildings, 0).toLocaleString('de-DE'), 'Baustellen gesetzt'], [totalAttacks.toLocaleString('de-DE'), 'Angriffsbefehle'],
+ [P.reduce((a, p) => a + p.soldiers_sent, 0).toLocaleString('de-DE'), 'Soldaten in Angriffe geschickt']]
+ .forEach(([v, l]) => kp.appendChild($(`<div class="card kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`)));
+
+// ---------- Overview table ----------
+add(`<h2>Übersicht</h2>`);
+add(`<p class="sub">Aktionen = Spielerbefehle. Mehrere Befehle aus einem Klick, z. B. Truppenlimit für 5 Ränge, zählen als 1. APM = Aktionen pro Minute, die der Spieler selbst gespielt hat. Spalte anklicken zum Sortieren.</p>`);
+const cols = [
+  ['Spieler', p => p.name, p => `${sw(p.slot)}${esc(p.name)}${p.ai ? ' <span class="minor">(KI)</span>' : ''}`],
+  ['Team', p => p.team, p => p.team || '–'], ['Volk', p => p.nation, p => esc(p.nation)],
+  ['gespielt', p => p.active_min, p => fmtT(p.active_min * GF_PER_MIN)], ['APM', p => p.apm, p => p.apm.toFixed(1)], ['Baustellen', p => p.buildings], ['davon Militär', p => p.bld_cats.Militaer || 0],
+  ['Abrisse', p => p.destroyed], ['Straßen', p => p.roads], ['Angriffe', p => p.attack_count], ['Soldaten', p => p.soldiers_sent],
+  ['Ø Sold./Angr.', p => p.avg_soldiers, p => p.avg_soldiers ? p.avg_soldiers.toFixed(1) : '–'], ['angegriffen*', p => p.attacks_received],
+  ['letzte Aktion', p => p.last_gf || 0, p => p.last_gf ? fmtT(p.last_gf) : '–'],
+  ['Stil', p => p.tags.map(t => t.tag).join(), p => p.tags.map(t => `<span class="tag" title="${esc(t.why)}">${t.tag}</span>`).join('')],
+];
+const tblCard = add(`<div class="card scroll"><table><thead><tr>${cols.map((c, i) => `<th data-i="${i}">${c[0]}</th>`).join('')}</tr></thead><tbody></tbody></table>
+<p class="minor" style="margin:8px 0 0">* geschätzt: Ziel-Besitzer aus im Replay gesetzten Baustellen abgeleitet (exakt oder nächstes gegnerisches Militärgebäude). Gebäude aus dem Spielstand vor Replay-Beginn sind unbekannt.</p></div>`);
+let sortI = 4, sortDir = -1;
+function drawTable() {
+  const rows = [...P].sort((a, b) => { const x = cols[sortI][1](a), y = cols[sortI][1](b); return (x > y ? 1 : x < y ? -1 : 0) * sortDir; });
+  tblCard.querySelector('tbody').innerHTML = rows.map(p => `<tr>${cols.map(c => `<td class="${c[0] === 'Stil' ? 'tags' : ''}">${c[2] ? c[2](p) : c[1](p)}</td>`).join('')}</tr>`).join('');
+  tblCard.querySelectorAll('th').forEach((th, i) => th.textContent = cols[i][0] + (i === sortI ? (sortDir < 0 ? ' ▾' : ' ▴') : ''));
+}
+tblCard.querySelectorAll('th').forEach(th => th.onclick = () => { const i = +th.dataset.i; sortDir = i === sortI ? -sortDir : (i < 3 ? 1 : -1); sortI = i; drawTable(); });
+drawTable();
+
+// ---------- Activity small multiples ----------
+add(`<h2>Aktivität im Zeitverlauf</h2><p class="sub">Aktionen pro ${D.bucket_min}-Minuten-Abschnitt, gleiche Skala für alle Spieler. Die Grundlinie zeigt, wann jemand den Slot gespielt hat. Lücken zeigen Pausen oder das Ausscheiden.</p>`);
+{
+  const card = add(`<div class="card"></div>`);
+  const W = 1100, rowH = 46, L = 190, R = 14, top = 6, nb = P[0].timeline.length;
+  const H = top + P.length * rowH + 24;
+  const svg = svgBox(W, H); card.appendChild(svg);
+  const maxV = Math.max(...P.flatMap(p => p.timeline));
+  const x = (i) => L + (W - L - R) * i / nb, bw = (W - L - R) / nb;
+  P.forEach((p, r) => {
+    const y0 = top + r * rowH, base = y0 + rowH - 8;
+    p.spans.forEach(([a, b]) => el('line', {x1: L + (W - L - R) * (a - T0) / (T1 - T0), x2: L + (W - L - R) * (b - T0) / (T1 - T0), y1: base, y2: base, stroke: 'var(--grid)', 'stroke-width': 2}, svg));
+    const t = el('text', {x: 0, y: base - 10, class: 'lbl'}, svg); t.textContent = p.name.length > 24 ? p.name.slice(0, 23) + '…' : p.name;
+    p.timeline.forEach((v, i) => {
+      if (!p.active_buckets[i]) return;
+      const h = (rowH - 14) * v / maxV;
+      if (v > 0) el('rect', {x: x(i) + 1, y: base - h, width: Math.max(1, bw - 2), height: h, rx: Math.min(2, h / 2), fill: col(p.slot)}, svg);
+      const hit = el('rect', {x: x(i), y: y0, width: bw, height: rowH, fill: 'transparent'}, svg);
+      const from = T0 + i * D.bucket_min * GF_PER_MIN;
+      hit.addEventListener('mousemove', e => showTip(e, `<b>${esc(p.name)}</b><br>${fmtT(from)} – ${fmtT(from + D.bucket_min * GF_PER_MIN)}<br>${v} Aktionen (${(v / D.bucket_min).toFixed(1)}/min)`));
+      hit.addEventListener('mouseleave', hideTip);
+    });
+  });
+  segMarks(svg, (gf) => L + (W - L - R) * (gf - T0) / (T1 - T0), 0, H - 20);
+  const ticks = 6;
+  for (let k = 0; k <= ticks; k++) { const gf = T0 + (T1 - T0) * k / ticks; const tx = L + (W - L - R) * k / ticks;
+    const t = el('text', {x: tx, y: H - 6, 'text-anchor': k === 0 ? 'start' : k === ticks ? 'end' : 'middle'}, svg); t.textContent = fmtT(gf); }
+}
+
+// ---------- Attack timeline ----------
+add(`<h2>Angriffe</h2><p class="sub">Jeder Punkt ist ein Angriffsbefehl. Größe = Anzahl Soldaten. Mit der Maus siehst du Ziel und vermuteten Besitzer.</p>`);
+{
+  const card = add(`<div class="card"></div>`);
+  const W = 1100, rowH = 34, L = 190, R = 14, top = 6;
+  const H = top + P.length * rowH + 24;
+  const svg = svgBox(W, H); card.appendChild(svg);
+  const x = (gf) => L + (W - L - R) * (gf - T0) / (T1 - T0);
+  const maxS = Math.max(1, ...P.flatMap(p => p.attacks.map(a => a.soldiers)));
+  P.forEach((p, r) => {
+    const cy = top + r * rowH + rowH / 2;
+    p.spans.forEach(([a, b]) => el('line', {x1: x(a), x2: x(b), y1: cy, y2: cy, stroke: 'var(--grid)', 'stroke-width': 2}, svg));
+    const t = el('text', {x: 0, y: cy + 4, class: 'lbl'}, svg); t.textContent = `${p.name.length > 18 ? p.name.slice(0, 17) + '…' : p.name} (${p.attack_count})`;
+    p.attacks.forEach(a => {
+      const rr = 4 + 8 * Math.sqrt(a.soldiers / maxS);
+      el('circle', {cx: x(a.gf), cy, r: rr, fill: col(p.slot), 'fill-opacity': 0.55, stroke: 'var(--surface-1)', 'stroke-width': 1.5}, svg);
+      const hit = el('circle', {cx: x(a.gf), cy, r: Math.max(rr, 7), fill: 'transparent'}, svg);
+      hit.addEventListener('mousemove', e => showTip(e, `<b>${esc(p.name)}</b> · ${fmtT(a.gf)}<br>${a.sea ? 'Seeangriff' : 'Angriff'} auf (${a.pt.join(', ')}) mit ${a.soldiers} Soldaten (${a.strong ? 'starke' : 'schwache'} zuerst)<br>Ziel gehört vermutlich: <b>${esc(pname(a.target))}</b>${a.target_how === 'naehe' ? ' (aus Nähe geschätzt)' : ''}`));
+      hit.addEventListener('mouseleave', hideTip);
+    });
+  });
+  segMarks(svg, x, 0, H - 20);
+  for (let k = 0; k <= 6; k++) { const gf = T0 + (T1 - T0) * k / 6; const t = el('text', {x: x(gf), y: H - 6, 'text-anchor': k === 0 ? 'start' : k === 6 ? 'end' : 'middle'}, svg); t.textContent = fmtT(gf); }
+}
+
+// ---------- Who attacks whom ----------
+add(`<h2>Wer greift wen an?</h2><p class="sub">Angriffsbefehle von Zeile nach Spalte (Ziel-Besitzer geschätzt). Dunkler = mehr Angriffe.</p>`);
+{
+  const M = {}; let maxM = 0, unknown = {};
+  P.forEach(p => p.attacks.forEach(a => { if (a.target == null) { unknown[p.slot] = (unknown[p.slot] || 0) + 1; return; } const k = p.slot + '_' + a.target; M[k] = (M[k] || 0) + 1; maxM = Math.max(maxM, M[k]); }));
+  const seq = (v) => { if (!v) return 'var(--seq-0)'; const i = Math.min(6, 1 + Math.floor(5.999 * v / maxM)); return `var(--seq-${i})`; };
+  const card = add(`<div class="card scroll"><table><thead><tr><th>Angreifer ↓ / Ziel →</th>${P.map(p => `<th style="text-align:center">${sw(p.slot)}${esc(p.name.slice(0, 10))}</th>`).join('')}<th>unbekannt</th></tr></thead><tbody>
+  ${P.map(a => `<tr><td>${sw(a.slot)}${esc(a.name)} <span class="minor">T${a.team}</span></td>${P.map(t => { const v = M[a.slot + '_' + t.slot] || 0;
+     const ally = a.team && a.team === t.team; const dark = v > maxM * 0.45;
+     return `<td style="text-align:center;background:${a.slot === t.slot ? 'transparent' : seq(v)};color:${dark ? '#fff' : 'var(--text-primary)'}" title="${esc(a.name)} → ${esc(t.name)}: ${v}">${a.slot === t.slot ? '·' : (v || '')}${ally && v ? ' ⚠' : ''}</td>`; }).join('')}<td>${unknown[a.slot] || ''}</td></tr>`).join('')}
+  </tbody></table><p class="minor" style="margin:8px 0 0">⚠ = Ziel gehört vermutlich einem Teamkollegen, die Schätzung lag also wahrscheinlich daneben.</p></div>`);
+}
+
+// ---------- Building mix ----------
+add(`<h2>Bauweise</h2><p class="sub">Im Replay gesetzte Baustellen nach Kategorie (Anteil). Mit der Maus siehst du die Anzahl und die häufigsten Gebäude.</p>`);
+{
+  const cats = D.categories.filter(c => P.some(p => p.bld_cats[c]));
+  const card = add(`<div class="card"><div class="legend">${cats.map((c, i) => `<span>${swc(i)}${esc(c)}</span>`).join('')}</div></div>`);
+  const W = 1100, rowH = 30, L = 190, R = 60, H = P.length * rowH + 4;
+  const svg = svgBox(W, H); card.appendChild(svg);
+  const catBld = (p, c) => Object.entries(p.bld_types).filter(([b]) => (D.categories.indexOf(c) >= 0) && catOf(b) === c).slice(0, 5).map(([b, n]) => `${n}× ${esc(D.ger_bld[b] || b)}`).join(', ');
+  P.forEach((p, r) => {
+    const y = r * rowH + 4, h = rowH - 10, tot = p.buildings || 1; let xx = L;
+    const t = el('text', {x: 0, y: y + h / 2 + 4, class: 'lbl'}, svg); t.textContent = p.name.length > 24 ? p.name.slice(0, 23) + '…' : p.name;
+    cats.forEach((c, i) => { const v = p.bld_cats[c] || 0; if (!v) return; const w = (W - L - R) * v / tot;
+      const rect = el('rect', {x: xx + 1, y, width: Math.max(0.5, w - 2), height: h, rx: 3, fill: `var(--s${i + 1})`}, svg);
+      rect.addEventListener('mousemove', e => showTip(e, `<b>${esc(p.name)}</b> · ${esc(c)}<br>${v} von ${p.buildings} (${Math.round(100 * v / tot)} %)<br><span class="minor">${catBld(p, c)}</span>`));
+      rect.addEventListener('mouseleave', hideTip); xx += w; });
+    const n = el('text', {x: W - R + 8, y: y + h / 2 + 4}, svg); n.textContent = p.buildings;
+  });
+}
+function catOf(b) { const m = {Militaer:['Barracks','Guardhouse','Watchtower','Fortress','Catapult','LookoutTower'], Baustoffe:['Woodcutter','Forester','Quarry','Sawmill'],
+  Nahrung:['Fishery','Hunter','Farm','Mill','Bakery','PigFarm','Slaughterhouse','Well','Brewery','DonkeyBreeder','Vineyard','Winery','Temple'],
+  'Bergbau & Metall':['GraniteMine','CoalMine','IronMine','GoldMine','Ironsmelter','Charburner','Metalworks','Armory','Mint','Skinner','Tannery','LeatherWorks'],
+  'Lager & See':['Storehouse','HarborBuilding','Shipyard','Headquarters']}; for (const k in m) if (m[k].includes(b)) return k; return 'Sonstiges'; }
+
+// ---------- Action groups heat table ----------
+add(`<h2>Wofür werden Klicks verwendet?</h2><p class="sub">Aktionen pro Stunde je Bereich. Zellen sind pro Spalte eingefärbt, dunkel = höchster Wert der Spalte.</p>`);
+{
+  const G = D.groups.filter(g => P.some(p => p.groups[g]));
+  const hours = D.duration_min / 60;
+  const mx = Object.fromEntries(G.map(g => [g, Math.max(...P.map(p => (p.groups[g] || 0) / hours))]));
+  add(`<div class="card scroll"><table><thead><tr><th>Spieler</th>${G.map(g => `<th>${g}</th>`).join('')}</tr></thead><tbody>
+  ${P.map(p => `<tr><td>${sw(p.slot)}${esc(p.name)}</td>${G.map(g => { const v = (p.groups[g] || 0) / hours; const i = v ? Math.min(6, 1 + Math.floor(5.999 * v / (mx[g] || 1))) : 0;
+    return `<td style="background:var(--seq-${i});color:${i >= 4 ? '#fff' : 'var(--text-primary)'}">${v ? v.toFixed(v < 10 ? 1 : 0) : ''}</td>`; }).join('')}</tr>`).join('')}
+  </tbody></table></div>`);
+}
+
+// ---------- Opening ----------
+const lvlOf = (v, mx) => v ? Math.min(6, 1 + Math.floor(5.999 * v / (mx || 1))) : 0;
+const heatTd = (v, mx, txt, extra = '') => { const l = lvlOf(v, mx); return `<td style="text-align:center;background:${v == null ? 'transparent' : `var(--seq-${l})`};color:${l >= 4 ? '#fff' : 'var(--text-primary)'};${extra}">${txt}</td>`; };
+const fmtD = (v, d = 1) => v == null ? '–' : (+v).toFixed(d).replace('.', ',');
+{
+  const OP = P.filter(p => p.opening);
+  if (OP.length) {
+    const MS = D.insights.milestones;
+    add(`<h2>Eröffnung</h2><p class="sub">Minute, in der das erste Gebäude einer Art gesetzt wurde${D.sim ? ' und (kleine Zahl) wann es fertig war' : ''}. Hell = früh, dunkel = spät, je Spalte im Vergleich. Nur Spieler, die von Anfang an dabei waren. Darunter die Baureihenfolge der ersten 20 Minuten.</p>`);
+    const mx = MS.map((_, i) => Math.max(1, ...OP.map(p => p.opening.milestones[i].placed || 0)));
+    const card = add(`<div class="card scroll"><table class="mx"><thead><tr><th>Spieler</th>${MS.map(m => `<th style="text-align:center">${esc(m)}</th>`).join('')}</tr></thead><tbody>
+      ${OP.map(p => `<tr><td>${sw(p.slot)}${esc(p.name)}</td>${p.opening.milestones.map((r, i) => r.placed == null ? '<td style="text-align:center" class="minor">–</td>' :
+        heatTd(r.placed, mx[i], `${Math.round(r.placed)}${r.done != null ? `<span style="font-size:10.5px;opacity:.75"> · ${r.done}</span>` : ''}`)).join('')}</tr>`).join('')}</tbody></table>
+      <details><summary>Baureihenfolge der ersten 20 Minuten</summary><div style="margin-top:8px">${OP.map(p => `<div style="margin:6px 0"><b>${sw(p.slot)}${esc(p.name)}</b> <span class="minor">${p.opening.order20.map(([m, b]) => `${Math.round(m)}′ ${esc(D.ger_bld[b] || b)}`).join(' → ') || '–'}</span></div>`).join('')}</div></details></div>`);
+  }
+}
+
+// ---------- Settings ----------
+{
+  const SL = D.insights.settings_labels;
+  const used = SL.map((_, i) => P.some(p => p.settings[i].n));
+  add(`<h2>Genutzte Einstellungen</h2><p class="sub">Wie oft jemand an den Stellschrauben des Spiels dreht. Leere Zelle = nie benutzt. Dunkler = häufiger als die anderen. Mit der Maus siehst du, wann die Einstellung zum ersten Mal geändert wurde.</p>`);
+  const mx = SL.map((_, i) => Math.max(1, ...P.map(p => p.settings[i].n)));
+  const card = add(`<div class="card scroll"><table class="mx"><thead><tr><th>Spieler</th>${SL.map((l, i) => used[i] ? `<th style="text-align:center">${esc(l)}</th>` : '').join('')}<th style="text-align:center;border-left:2px solid var(--border)">genutzt</th></tr></thead><tbody>
+    ${P.map(p => `<tr><td>${sw(p.slot)}${esc(p.name)}${p.ai ? ' <span class="minor">(KI)</span>' : ''}</td>${p.settings.map((s, i) => used[i] ? (s.n ? heatTd(s.n, mx[i], s.n, `cursor:default" title="zuerst bei ${fmtT(s.first)}`) : '<td></td>') : '').join('')}<td style="text-align:center;border-left:2px solid var(--border)">${p.settings.filter(s => s.n).length} / ${SL.length}</td></tr>`).join('')}</tbody></table></div>`);
+}
+
+// ---------- Attention ----------
+{
+  add(`<h2>Aufmerksamkeit und Reaktion</h2><p class="sub"><b>Regionen</b>: wie viele verschiedene Kartenausschnitte (16×16 Felder) jemand pro 5 Minuten bearbeitet, also wie breit die Aufmerksamkeit verteilt ist. <b>Sprungweite</b>: Ø Entfernung zwischen zwei aufeinanderfolgenden Befehlen auf der Karte.
+  <b>Reaktion</b>: Zeit von einer gegnerischen Angriffswelle bis zur ersten militärischen Gegenmaßnahme (Gegenangriff, Truppen-, Reserve- oder Münzeinstellung, neues Militärgebäude in der Nähe). Ohne Reaktion = nichts davon innerhalb von 10 Minuten.</p>`);
+  const cols = [['APM', p => p.apm, v => fmtD(v)], ['Regionen / 5 min', p => p.attention && p.attention.regions_per_5min, v => fmtD(v)],
+    ['Ø Sprungweite', p => p.attention && p.attention.jump, v => fmtD(v)], ['weite Sprünge (> 30) %', p => p.attention && p.attention.far_jumps_pct, v => v == null ? '–' : v + ' %'],
+    ['Pausen ≥ 5 min', p => p.idle_total_min, v => fmtT((v || 0) * GF_PER_MIN)],
+    ['Angriffswellen erhalten', p => p.reaction && p.reaction.waves, v => v == null ? '–' : v], ['Reaktion (Median)', p => p.reaction && p.reaction.median_s, v => v == null ? '–' : v + ' s'],
+    ['in ≤ 2 min', p => p.reaction && p.reaction.fast_pct, v => v == null ? '–' : v + ' %'], ['ohne Reaktion', p => p.reaction && p.reaction.missed, v => v == null ? '–' : v]];
+  const mx = cols.map(c => Math.max(0.01, ...P.map(p => c[1](p) || 0)));
+  add(`<div class="card scroll"><table class="mx"><thead><tr><th>Spieler</th>${cols.map(c => `<th style="text-align:center">${c[0]}</th>`).join('')}</tr></thead><tbody>
+    ${P.map(p => `<tr><td>${sw(p.slot)}${esc(p.name)}${p.ai ? ' <span class="minor">(KI)</span>' : ''}</td>${cols.map((c, i) => { const v = c[1](p); return v == null ? '<td style="text-align:center" class="minor">–</td>' : heatTd(v, mx[i], c[2](v)); }).join('')}</tr>`).join('')}</tbody></table>
+    <p class="minor" style="margin:8px 0 0">Bei Zeiten ist dunkler = langsamer. KI-Spieler reagieren maschinell und sind nur zum Vergleich dabei.</p></div>`);
+}
+
+// ---------- Production / development / efficiency (simulation) ----------
+// Generic explorer: matrix players x metrics (click to overlay curves), line chart, time matrix.
+// cfg.metrics: [{key,label,kind:'flow'|'state'|'pct',group}], cfg.raw(pid,key) -> per-minute values (null = not in control),
+// cfg.weight(pid,key) -> per-minute weights for 'pct' (optional), cfg.total(pid,key), cfg.cellTip(pid,key) (optional)
+function explorer(cfg) {
+  const S = D.sim, M = cfg.metrics, NM = S.n_min, BK = 5, NB = Math.ceil(NM / BK);
+  const mByKey = Object.fromEntries(M.map(m => [m.key, m]));
+  const groups = [...new Set(M.map(m => m.group))];
+  const pctOnly = M.every(m => m.kind === 'pct');
+  const colMax = Object.fromEntries(M.map(m => [m.key, m.kind === 'pct' ? 100 : Math.max(m.kind === 'avg' ? 0.01 : 1, ...P.map(p => cfg.total(p.slot, m.key) || 0))]));
+  const weighted = (k) => mByKey[k].kind === 'pct' || mByKey[k].kind === 'avg';
+  let sel = cfg.defaultSel.slice();
+  const isSel = (pid, k) => sel.some(([a, b]) => a === pid && b === k);
+  const fmtN = (v) => v == null ? '' : v >= 10000 ? (v / 1000).toFixed(0) + 'k' : v >= 1000 ? (v / 1000).toFixed(1) + 'k' : String(Math.round(v));
+  const fmtV = (k, v) => mByKey[k].kind === 'pct' ? Math.round(v) + ' %' : mByKey[k].kind === 'avg' && v < 10 ? v.toFixed(1).replace('.', ',') : fmtN(v);
+  const gb = (i) => i && M[i - 1].group !== M[i].group ? 'border-left:2px solid var(--border);' : '';
+  const mcard = add(`<div class="card scroll"><table class="mx"><thead>
+    <tr><th></th>${groups.map(g => `<th colspan="${M.filter(m => m.group === g).length}" style="text-align:center;border-left:2px solid var(--border)">${esc(g)}</th>`).join('')}</tr>
+    <tr><th>Spieler</th>${M.map((m, i) => `<th data-k="${m.key}" style="${gb(i)}writing-mode:vertical-rl;transform:rotate(180deg);text-align:left;height:${Math.min(190, 14 + 6.2 * Math.max(...M.map(m => m.label.length)))}px;padding:4px 2px;white-space:nowrap">${esc(m.label)}</th>`).join('')}</tr></thead>
+    <tbody>${P.map(p => `<tr><td data-row="${p.slot}" style="cursor:pointer">${sw(p.slot)}${esc(p.name)}</td>${M.map((m, i) => { const v = cfg.total(p.slot, m.key);
+      const lvl = v ? Math.min(6, 1 + Math.floor(5.999 * v / colMax[m.key])) : 0;
+      return `<td data-p="${p.slot}" data-k="${m.key}" style="cursor:pointer;text-align:center;padding:5px 4px;background:${v == null ? 'transparent' : `var(--seq-${lvl})`};color:${lvl >= 4 ? '#fff' : 'var(--text-primary)'};${gb(i)}">${v == null ? '' : fmtV(m.key, v)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>`);
+  const ctl = add(`<div class="controls" style="margin-top:12px">${pctOnly ? `<span class="minor">${cfg.note || `Durchschnitt je ${BK} Minuten.`}</span>` : `Darstellung:
+    <select class="xMode"><option value="rate">pro ${BK} Minuten</option><option value="cum">kumuliert</option></select>
+    <label><input type="checkbox" class="xNorm"> auf eigenes Maximum normieren (Verlauf vergleichen)</label>`}
+    <button class="xClear">Auswahl leeren</button></div>`);
+  const ccard = add(`<div class="card"><div class="legend xLeg"></div></div>`);
+  const W = 1100, H = 340, L = 56, R = 14, Tp = 10, B = 26;
+  const svg = svgBox(W, H); ccard.appendChild(svg);
+  const DASH = ['', '7 4', '2 3', '12 3 3 3', '1 4'];
+  function vals(pid, key, mode) {
+    const raw = cfg.raw(pid, key), kind = mByKey[key].kind, wgt = weighted(key), wt = wgt && cfg.weight ? cfg.weight(pid, key) : null, out = [];
+    let cum = 0;
+    for (let b = 0; b < NB; b++) {
+      let sum = 0, w = 0, last = null;
+      for (let i = b * BK; i < Math.min(NM, (b + 1) * BK); i++) { const v = raw ? raw[i] : null; if (v == null) continue;
+        const ww = wt ? (wt[i] || 0) : 1; sum += v * (wgt ? ww : 1); w += ww; last = v; }
+      if (last == null) { out.push(null); continue; }
+      let v = kind === 'flow' ? sum : wgt ? (w ? sum / w : null) : last;
+      if (kind === 'flow' && mode === 'cum') { cum += v; v = cum; }
+      out.push(v);
+    }
+    return out;
+  }
+  const modeOf = () => ctl.querySelector('.xMode') ? ctl.querySelector('.xMode').value : 'rate';
+  const normOf = () => !!(ctl.querySelector('.xNorm') && ctl.querySelector('.xNorm').checked);
+  function draw() {
+    svg.innerHTML = ''; hideTip();
+    const mode = modeOf(), norm = normOf();
+    const keys = [...new Set(sel.map(s => s[1]))];
+    let series = sel.map(([pid, k]) => { let v = vals(pid, k, mode); const mx = Math.max(...v.filter(x => x != null), 0);
+      if (norm && mx) v = v.map(x => x == null ? null : 100 * x / mx); return {pid, k, v, dash: DASH[keys.indexOf(k) % DASH.length]}; });
+    const yMax = pctOnly ? 100 : Math.max(1, ...series.flatMap(s => s.v.filter(x => x != null)));
+    const x = (b) => L + (W - L - R) * (b + 1) / NB, y = (v) => Tp + (H - Tp - B) * (1 - v / yMax);
+    const asPct = norm || pctOnly;
+    for (let k = 0; k <= 4; k++) { const v = yMax * k / 4, yy = y(v);
+      el('line', {x1: L, x2: W - R, y1: yy, y2: yy, stroke: 'var(--grid)'}, svg);
+      const t = el('text', {x: L - 6, y: yy + 4, 'text-anchor': 'end'}, svg); t.textContent = asPct ? Math.round(v) + ' %' : yMax < 20 ? v.toFixed(1).replace('.', ',') : fmtN(v); }
+    for (let k = 0; k <= 6; k++) { const gf = T0 + (T1 - T0) * k / 6, xx = L + (W - L - R) * k / 6;
+      const t = el('text', {x: xx, y: H - 6, 'text-anchor': k === 0 ? 'start' : k === 6 ? 'end' : 'middle'}, svg); t.textContent = fmtT(gf); }
+    segMarks(svg, (gf) => L + (W - L - R) * (gf - T0) / (T1 - T0), 0, H - B);
+    series.forEach(s => { let d = '', pen = false;
+      s.v.forEach((v, b) => { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(b).toFixed(1) + ',' + y(v).toFixed(1); pen = true; });
+      if (d) el('path', {d, fill: 'none', stroke: col(s.pid), 'stroke-width': 2, 'stroke-dasharray': s.dash, 'stroke-linejoin': 'round'}, svg); });
+    const cross = el('line', {x1: 0, x2: 0, y1: Tp, y2: H - B, stroke: 'var(--text-secondary)', 'stroke-width': 1, visibility: 'hidden'}, svg);
+    const hit = el('rect', {x: L, y: 0, width: W - L - R, height: H - B, fill: 'transparent'}, svg);
+    hit.addEventListener('mousemove', e => { const r = svg.getBoundingClientRect(); const px = (e.clientX - r.left) * W / r.width;
+      const b = Math.max(0, Math.min(NB - 1, Math.round((px - L) / (W - L - R) * NB - 1))); cross.setAttribute('x1', x(b)); cross.setAttribute('x2', x(b)); cross.setAttribute('visibility', 'visible');
+      const rows = series.filter(s => s.v[b] != null).sort((a, c) => c.v[b] - a.v[b]).map(s => `<div><span class="sw" style="background:${col(s.pid)}"></span>${esc(byslot[s.pid].name)} · ${esc(mByKey[s.k].label)}: <b>${norm ? Math.round(s.v[b]) + ' %' : fmtV(s.k, s.v[b])}</b></div>`).join('');
+      const t1 = T0 + b * BK * GF_PER_MIN; showTip(e, `<b>${fmtT(t1)} – ${fmtT(t1 + BK * GF_PER_MIN)}</b>${rows || '<div class="minor">keine Daten</div>'}`); });
+    hit.addEventListener('mouseleave', () => { cross.setAttribute('visibility', 'hidden'); hideTip(); });
+    ccard.querySelector('.xLeg').innerHTML = sel.length ? sel.map(([pid, k], i) => `<span data-i="${i}" style="cursor:pointer" title="entfernen"><svg width="26" height="10" style="vertical-align:0"><line x1="1" y1="5" x2="25" y2="5" stroke="${col(pid)}" stroke-width="2.5" stroke-dasharray="${DASH[keys.indexOf(k) % DASH.length]}"/></svg> ${esc(byslot[pid].name)} · ${esc(mByKey[k].label)} ✕</span>`).join('') : '<span class="minor">Zellen in der Matrix anklicken, um Kurven hinzuzufügen.</span>';
+    ccard.querySelectorAll('.xLeg [data-i]').forEach(n => n.onclick = () => { sel.splice(+n.dataset.i, 1); refresh(); });
+    mcard.querySelectorAll('td[data-k]').forEach(td => td.style.outline = isSel(+td.dataset.p, td.dataset.k) ? '2px solid var(--text-primary)' : '');
+    drawHeat();
+  }
+  const hcard = add(`<div class="card" style="margin-top:12px"><div class="controls">Zeit-Matrix für: <select class="xKey">${M.map(m => `<option value="${m.key}">${esc(m.label)}</option>`).join('')}</select>
+    <span class="minor">${pctOnly ? `gleiche Skala 0–100 % für alle Spieler, Durchschnitt je ${BK} min` : `gleiche Skala für alle Spieler, Werte pro ${BK} min (Produktion) bzw. Stand (Zustand)`}</span></div></div>`);
+  const hsvg = svgBox(1100, P.length * 22 + 26); hcard.appendChild(hsvg);
+  const hKey = hcard.querySelector('.xKey');
+  function drawHeat() {
+    const key = hKey.value; hsvg.innerHTML = '';
+    const L2 = 190, W2 = 1100, R2 = 14, rowH = 22, bw = (W2 - L2 - R2) / NB;
+    const all = P.map(p => vals(p.slot, key, 'rate'));
+    const mx = mByKey[key].kind === 'pct' ? 100 : Math.max(1, ...all.flat().filter(v => v != null));
+    P.forEach((p, r) => { const t = el('text', {x: 0, y: r * rowH + 15, class: 'lbl'}, hsvg); t.textContent = p.name.length > 24 ? p.name.slice(0, 23) + '…' : p.name;
+      all[r].forEach((v, b) => { if (v == null) return; const lvl = v ? Math.min(6, 1 + Math.floor(5.999 * v / mx)) : 0;
+        const rc = el('rect', {x: L2 + b * bw + 0.5, y: r * rowH + 2, width: Math.max(1, bw - 1), height: rowH - 4, rx: 2, fill: `var(--seq-${lvl})`}, hsvg);
+        rc.addEventListener('mousemove', e => showTip(e, `<b>${esc(p.name)}</b> · ${esc(mByKey[key].label)}<br>${fmtT(T0 + b * BK * GF_PER_MIN)} – ${fmtT(T0 + (b + 1) * BK * GF_PER_MIN)}: <b>${fmtV(key, v)}</b>`)); rc.addEventListener('mouseleave', hideTip); }); });
+    for (let k = 0; k <= 6; k++) { const t = el('text', {x: L2 + (W2 - L2 - R2) * k / 6, y: P.length * rowH + 18, 'text-anchor': k === 0 ? 'start' : k === 6 ? 'end' : 'middle'}, hsvg); t.textContent = fmtT(T0 + (T1 - T0) * k / 6); }
+    segMarks(hsvg, (gf) => L2 + (W2 - L2 - R2) * (gf - T0) / (T1 - T0), 0, P.length * rowH);
+  }
+  function refresh() { if (sel.length && !sel.some(([, k]) => k === hKey.value)) hKey.value = sel[sel.length - 1][1]; draw(); }
+  mcard.querySelectorAll('td[data-p]').forEach(td => { td.onclick = () => { const pid = +td.dataset.p, k = td.dataset.k;
+      const i = sel.findIndex(([a, b]) => a === pid && b === k); if (i >= 0) sel.splice(i, 1); else sel.push([pid, k]); refresh(); };
+    if (cfg.cellTip) { td.addEventListener('mousemove', e => { const h = cfg.cellTip(+td.dataset.p, td.dataset.k); if (h) showTip(e, h); }); td.addEventListener('mouseleave', hideTip); } });
+  mcard.querySelectorAll('th[data-k]').forEach(th => { th.style.cursor = 'pointer'; th.onclick = () => { sel = P.map(p => [p.slot, th.dataset.k]).filter(([pid, k]) => cfg.total(pid, k) != null); refresh(); }; });
+  mcard.querySelectorAll('td[data-row]').forEach(td => td.onclick = () => { sel = cfg.rowSel(+td.dataset.row); if (ctl.querySelector('.xNorm') && cfg.rowNorm) ctl.querySelector('.xNorm').checked = true; refresh(); });
+  if (ctl.querySelector('.xMode')) { ctl.querySelector('.xMode').onchange = draw; ctl.querySelector('.xNorm').onchange = draw; }
+  ctl.querySelector('.xClear').onclick = () => { sel = []; draw(); };
+  hKey.onchange = drawHeat;
+  refresh();
+}
+
+if (D.sim) {
+  const S = D.sim;
+  const bad = S.segments.filter(sg => sg.simulated && sg.async_count);
+  const missing = S.segments.filter(sg => !sg.simulated);
+  // ---------- Strength index, turning points, early indicators ----------
+  if (S.score) {
+    const SC = S.score;
+    const meanOf = (pid, k) => { const v = (SC.series[pid] || {})[k] || []; const a = v.filter(x => x != null); return a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null; };
+    add(`<h2>Wer liegt vorn – und warum?</h2><p class="sub">Der <b>Stärke-Index</b> fasst jede Minute drei Anteile zusammen: Land, Militärstärke und Produktion der letzten 10 Minuten, jeweils im Verhältnis zu allen Spielern, die gerade spielen. 100 = Durchschnitt, 200 = doppelt so stark wie der Durchschnitt. Die Matrix zeigt den Mittelwert über die eigene Spielzeit.${SC.metrics.some(m => m.key === 'score_adj') ? ' <b>Ohne Handel</b>: gelieferte Soldaten zählen beim Absender statt beim Empfänger (siehe „Handel unter Verbündeten“).' : ''}</p>`);
+    explorer({metrics: SC.metrics, raw: (pid, k) => (SC.series[pid] || {})[k], total: meanOf,
+      defaultSel: P.filter(p => meanOf(p.slot, 'score') != null).map(p => [p.slot, 'score']),
+      rowSel: (pid) => ['score', 'land', 'mil', 'prod'].concat(SC.metrics.some(m => m.key === 'score_adj') ? ['score_adj'] : []).map(k => [pid, k]),
+      cellTip: (pid, k) => `<b>${esc(byslot[pid].name)}</b><br>Ø ${esc(SC.metrics.find(m => m.key === k).label)}: <b>${meanOf(pid, k) ?? '–'}</b>${k === 'score' && byslot[pid].score_end != null ? `<br>am Ende: ${byslot[pid].score_end}` : ''}`});
+    const TP = D.insights.turning || {leaders: [], swings: {}};
+    const LD = D.insights.lead || [];
+    const swingHtml = P.map(p => (TP.swings[p.slot] || []).filter(s => s.drivers.length).map(s => `<div style="margin:5px 0">${sw(p.slot)}<b>${esc(p.name)}</b> · ${s.kind === 'up' ? 'Aufschwung' : 'Einbruch'} ${s.from_min}–${s.to_min} min (${s.delta > 0 ? '+' : ''}${s.delta}) <span class="minor">· davor ${s.kind === 'up' ? 'verbessert' : 'verschlechtert'}: ${s.drivers.map(d => `${esc(d.label)} Platz ${d.rank_before} → ${d.rank_after}`).join('; ')}${s.trades && s.trades.length ? `<br>&nbsp;&nbsp;&nbsp;Handel in dieser Zeit: ${s.trades.map(esc).join('; ')}` : ''}</span></div>`).join('')).join('');
+    const maxR = Math.max(0.01, ...LD.map(l => Math.abs(l.r)));
+    add(`<div class="card" style="margin-top:12px"><b>Führungswechsel</b> <span class="minor">(wer den höchsten Stärke-Index hatte, Wechsel unter 5 min ausgeblendet)</span>
+      <div style="margin:6px 0 12px">${TP.leaders.map(l => `<span class="tag">${l.minute} min: ${sw(l.leader)}${esc(pname(l.leader))}</span>`).join(' ')}</div>
+      <b>Wendepunkte je Spieler</b> <span class="minor">(stärkster Anstieg und Einbruch in 20 Minuten und welche Werte sich in den 15 Minuten davor im Vergleich zu den anderen am meisten verändert haben, Platz 1 = am besten unter allen Spielern)</span>
+      <div style="margin:6px 0 12px">${swingHtml || '<span class="minor">keine deutlichen Wendepunkte</span>'}</div>
+      <b>Frühindikatoren in dieser Partie</b> <span class="minor">: Rangkorrelation über alle Spieler zwischen einem Wert zur Minute t und dem Anstieg des Stärke-Index in den 30 Minuten danach, gemittelt über die Partie. Positiv = wer hier vorn lag, legte danach zu. „gleiche Richtung“ zeigt, wie stabil das über die Zeit war. Das ist ein Hinweis, kein Beweis, bei 8 Spielern zufällige Zusammenhänge möglich.</span>
+      <table style="margin-top:6px"><thead><tr><th>Wert</th><th style="text-align:left;width:50%">Zusammenhang mit späterem Anstieg</th><th>r</th><th>gleiche Richtung</th></tr></thead><tbody>
+      ${LD.slice(0, 12).map(l => `<tr><td>${esc(l.label)}</td><td style="text-align:left"><svg width="100%" height="12" viewBox="0 0 200 12" preserveAspectRatio="none"><line x1="100" x2="100" y1="0" y2="12" stroke="var(--border)"/><rect x="${l.r >= 0 ? 100 : 100 - 100 * Math.abs(l.r) / maxR}" y="2" width="${Math.max(1, 100 * Math.abs(l.r) / maxR)}" height="8" rx="2" fill="${l.r >= 0 ? 'var(--s1)' : 'var(--s2)'}"/></svg></td><td>${l.r > 0 ? '+' : ''}${fmtD(l.r, 2)}</td><td>${l.same_sign_pct} %</td></tr>`).join('')}</tbody></table>
+      <div class="legend" style="margin-top:6px"><span><span class="sw" style="background:var(--s1)"></span>höher = danach stärker</span><span><span class="sw" style="background:var(--s2)"></span>höher = danach schwächer</span></div></div>`);
+  }
+
+  // ---------- Trades between allies ----------
+  if (S.trades && S.trades.length) {
+    const TR = S.trades, WH = D.insights.ger_what || {};
+    const wn = (w) => WH[w] || w;
+    add(`<h2>Handel unter Verbündeten</h2><p class="sub">Lieferungen über den Handel (Lagerhaus → Lagerhaus eines Verbündeten), mit den Mengen, die tatsächlich losgeschickt wurden: In der Nachsimulation ist das die Differenz im Lager des Absenders. Der Zeitpunkt ist der Abschicken; die Karawane braucht danach noch einige Minuten.
+    <b>Militärwert</b> = Soldaten × (Rang + 1), wie in der Militärstärke des Spiels. Der Stärke-Index „ohne Handel“ rechnet gelieferte Soldaten dem Absender zu und zieht sie beim Empfänger ab. Er nimmt dabei an, dass die Soldaten bis zum Ende überleben, ist also eine Obergrenze.</p>`);
+    const ppl = P.filter(p => p.trade);
+    const mxS = Math.max(1, ...ppl.map(p => p.trade.mil_sent)), mxR = Math.max(1, ...ppl.map(p => p.trade.mil_received));
+    const fmtList = (es, dir) => es.map(e => `${e.count} ${esc(wn(e.what))} ${dir} ${sw(e.partner)}${esc(pname(e.partner))}`).join('<br>') || '–';
+    add(`<div class="card scroll"><table class="mx"><thead><tr><th>Spieler</th><th style="text-align:left">geliefert</th><th style="text-align:center">Militärwert geliefert</th><th style="text-align:left">erhalten</th><th style="text-align:center">Militärwert erhalten</th>
+      <th style="text-align:center;border-left:2px solid var(--border)">Ø Stärke-Index</th><th style="text-align:center">ohne Handel</th><th style="text-align:center">am Ende</th><th style="text-align:center">am Ende ohne Handel</th></tr></thead><tbody>
+      ${ppl.map(p => `<tr><td>${sw(p.slot)}${esc(p.name)}</td><td style="text-align:left;white-space:normal">${fmtList(p.trade.sent, 'an')}</td>${heatTd(p.trade.mil_sent, mxS, p.trade.mil_sent || '–')}
+        <td style="text-align:left;white-space:normal">${fmtList(p.trade.received, 'von')}</td>${heatTd(p.trade.mil_received, mxR, p.trade.mil_received || '–')}
+        <td style="text-align:center;border-left:2px solid var(--border)">${p.score_avg ?? '–'}</td><td style="text-align:center"><b>${p.score_avg_adj ?? '–'}</b></td><td style="text-align:center">${p.score_end ?? '–'}</td><td style="text-align:center"><b>${p.score_end_adj ?? '–'}</b></td></tr>`).join('')}</tbody></table>
+      <details><summary>Alle ${TR.length} Lieferungen</summary><table style="margin-top:6px"><thead><tr><th>Zeit</th><th>von</th><th>an</th><th>Ware</th><th>Menge</th><th>Militärwert</th></tr></thead><tbody>
+      ${TR.map(t => `<tr><td>${fmtT(t.gf)}</td><td>${t.from != null ? sw(t.from) + esc(pname(t.from)) : '–'}</td><td>${t.to != null ? sw(t.to) + esc(pname(t.to)) : 'unbekannt'}</td><td>${esc(wn(t.what))}</td><td>${t.count}</td><td>${t.mil || ''}</td></tr>`).join('')}</tbody></table></details></div>`);
+  }
+
+  // ---------- Funnel ----------
+  if (D.insights.funnel && D.insights.funnel.length) {
+    const FN = D.insights.funnel, FL = D.insights.funnel_labels;
+    add(`<h2>Wo entsteht der Abstand? Der Produktions-Trichter</h2><p class="sub">Die Warenproduktion zerlegt sich in Faktoren: <b>Waren pro Minute = Land × Betriebe je Feld × Anteil besetzt × Anteil arbeitend × Ertrag je arbeitendem Betrieb</b>.
+    Zu jedem Zeitpunkt wird jeder Spieler mit dem Produktionsstärksten verglichen. Der Faktor, in dem er am meisten verliert, ist markiert (◆). Dort entsteht sein Rückstand. Werte über die 10 Minuten vor dem Zeitpunkt.</p>`);
+    const card = add(`<div class="card"><div class="controls">Zeitpunkt: <select class="fT">${FN.map((c, i) => `<option value="${i}">${c.minute} min${i === FN.length - 1 ? ' (Ende)' : ''}</option>`).join('')}</select>
+      <span class="minor">Farbe je Spalte: dunkler = höher (besser).</span></div><div class="scroll fTab"></div></div>`);
+    const sel = card.querySelector('.fT'); sel.value = Math.min(FN.length - 1, 3);
+    const fmtF = {land: v => Math.round(v), density: v => fmtD(v, 2), manned: v => Math.round(v) + ' %', active: v => Math.round(v) + ' %', yield: v => fmtD(v), output: v => fmtD(v)};
+    const why = {land: 'zu wenig Land', density: 'zu wenige Betriebe auf dem Land', manned: 'Betriebe ohne Arbeiter', active: 'besetzte Betriebe stehen still', yield: 'arbeitende Betriebe liefern wenig'};
+    function drawF() {
+      const cp = FN[+sel.value], rows = Object.entries(cp.rows).map(([k, v]) => [+k, v]).sort((a, b) => b[1].output - a[1].output);
+      const mx = Object.fromEntries(FL.map(([k]) => [k, Math.max(0.01, ...rows.map(r => r[1][k]))]));
+      card.querySelector('.fTab').innerHTML = `<table class="mx"><thead><tr><th>Spieler</th>${FL.map(([k, l], i) => `<th style="text-align:center;${i === FL.length - 1 ? 'border-left:2px solid var(--border)' : ''}">${esc(l)}</th>`).join('')}<th style="text-align:left">Rückstand vor allem bei</th></tr></thead><tbody>
+        ${rows.map(([pid, r]) => `<tr><td>${sw(pid)}${esc(pname(pid))}${pid === cp.best ? ' <span class="minor">(Bester)</span>' : ''}</td>${FL.map(([k], i) => heatTd(r[k], mx[k], fmtF[k](r[k]) + (r.gap === k ? ' ◆' : ''), (r.gap === k ? 'outline:2px solid var(--text-primary);outline-offset:-2px;' : '') + (i === FL.length - 1 ? 'border-left:2px solid var(--border);' : ''))).join('')}<td style="text-align:left" class="minor">${r.gap ? why[r.gap] : pid === cp.best ? '' : 'kein einzelner Faktor'}</td></tr>`).join('')}</tbody></table>`;
+    }
+    sel.onchange = drawF; drawF();
+  }
+  add(`<h2>Produktion und Entwicklung</h2><p class="sub">Nachsimulation der Replays: produzierte Waren (Summe), Produktivität (Durchschnitt), Lagerbestände und übrige Zustandswerte (Höchstwert) je Spieler, pro Spalte eingefärbt.
+  Klick auf eine Zelle legt die Kurve ins Diagramm darunter, mehrere lassen sich überlagern. Klick auf einen Spaltenkopf vergleicht alle Spieler in diesem Wert, Klick auf einen Namen zeigt alle Produktionswerte des Spielers.</p>`);
+  if (bad.length || missing.length) add(`<div class="card minor" style="margin-bottom:10px">${bad.map(sg => `⚠ ${esc(sg.file)}: Simulation ab ${fmtT(sg.first_async_gf)} nicht mehr synchron, Werte danach unzuverlässig.`).join('<br>')}${missing.map(sg => `⚠ ${esc(sg.file)} wurde nicht simuliert.`).join('<br>')}</div>`);
+  explorer({metrics: S.metrics, raw: (pid, k) => S.series[pid][k], total: (pid, k) => (byslot[pid].sim_totals || {})[k],
+    defaultSel: P.map(p => [p.slot, 'land']), rowNorm: true,
+    rowSel: (pid) => S.metrics.filter(m => m.kind === 'flow').slice(0, 5).map(m => [pid, m.key])});
+
+  if (S.eff && S.eff.types.length) {
+    const EG = [['Holz und Stein', ['Woodcutter', 'Forester', 'Sawmill', 'Quarry']],
+      ['Nahrung', ['Fishery', 'Hunter', 'Farm', 'Mill', 'Bakery', 'Well', 'PigFarm', 'Slaughterhouse', 'Brewery', 'Vineyard', 'Winery', 'DonkeyBreeder']],
+      ['Bergbau', ['CoalMine', 'IronMine', 'GoldMine', 'GraniteMine', 'Charburner']],
+      ['Metall', ['Ironsmelter', 'Mint', 'Armory', 'Metalworks']]];
+    const known = new Set(EG.flatMap(g => g[1]));
+    const groupOf = (t) => (EG.find(g => g[1].includes(t)) || ['Sonstige'])[0];
+    const order = EG.flatMap(g => g[1]).concat(S.eff.types.filter(t => !known.has(t)));
+    const types = order.filter(t => S.eff.types.includes(t));
+    const M = types.map(t => ({key: t, label: D.ger_bld[t] || t, kind: 'pct', group: groupOf(t)}));
+    const tot = (pid, t) => { const e = (byslot[pid].eff_totals || {})[t]; return e ? e[0] : null; };
+    add(`<h2>Effizienz der Gebäudearten</h2><p class="sub">Produktivität in %, wie das Spiel sie im Gebäudefenster zeigt: der Anteil der Zeit, in der ein besetzter Betrieb tatsächlich produziert. Die Matrix zeigt den Durchschnitt über die gespielte Zeit, gewichtet nach Anzahl der Gebäude. Niedrige Werte bedeuten meist fehlende Rohstoffe, lange Wege oder volle Lager.
+    Bedienung wie oben, Klick auf einen Namen zeigt seine fünf häufigsten Gebäudearten.</p>`);
+    const preferred = ['Ironsmelter', 'Armory', 'Mint', 'CoalMine', 'Sawmill'].find(t => types.includes(t)) || types[0];
+    explorer({metrics: M, note: `Durchschnitt je 5 Minuten, gewichtet nach Anzahl besetzter Gebäude.`, raw: (pid, t) => (S.eff.series[pid] || {})[t], weight: (pid, t) => (S.eff.count[pid] || {})[t],
+      total: tot, defaultSel: P.filter(p => tot(p.slot, preferred) != null).map(p => [p.slot, preferred]),
+      rowSel: (pid) => Object.entries(byslot[pid].eff_totals || {}).filter(([t]) => types.includes(t)).sort((a, b) => b[1][1] - a[1][1]).slice(0, 5).map(([t]) => [pid, t]),
+      cellTip: (pid, t) => { const e = (byslot[pid].eff_totals || {})[t]; return e ? `<b>${esc(byslot[pid].name)}</b> · ${esc(D.ger_bld[t] || t)}<br>Ø Produktivität <b>${e[0]} %</b><br>Ø ${e[1].toFixed(1)} besetzte Gebäude` : `<b>${esc(byslot[pid].name)}</b><br>kein ${esc(D.ger_bld[t] || t)}`; }});
+  }
+
+  // ---------- Idle reasons and chains ----------
+  if (S.idle) {
+    const IT = (pid) => byslot[pid].idle_totals || {};
+    add(`<h2>Warum stehen Gebäude still?</h2><p class="sub">Alle 5 Sekunden wird jeder Betrieb eingeordnet: <b>arbeitet</b> (auch Wege und kurze Pausen), <b>wartet auf Waren</b>, <b>Produktion gestoppt</b> (vom Spieler), <b>Rohstoff erschöpft</b>, <b>Flagge voll</b> (kann Ware nicht abliefern) oder <b>kein Arbeiter</b>. Anteile an allen Betriebs-Zeitpunkten. Militär, Lager und Häfen zählen nicht mit.</p>`);
+    explorer({metrics: S.idle.metrics, note: 'Anteil je 5 Minuten, gewichtet nach Anzahl Betriebe.', raw: (pid, k) => (S.idle.series[pid] || {})[k], weight: (pid, k) => (S.idle.weights[pid] || {})[k],
+      total: (pid, k) => IT(pid)[k], defaultSel: P.filter(p => IT(p.slot).idle_wares != null).map(p => [p.slot, 'idle_wares']),
+      rowSel: (pid) => ['idle_wares', 'idle_noworker', 'idle_stopped', 'idle_res'].map(k => [pid, k])});
+    const CH = P.filter(p => p.chains);
+    const labels = [...new Set(CH.flatMap(p => p.chains.ratios.map(r => r.label)))];
+    const stCol = {knapp: 'var(--s2)', reichlich: 'var(--s1)', 'wie andere': 'var(--muted-mark)'};
+    add(`<div class="card" style="margin-top:12px"><b>Warenketten und Nadelöhr</b><p class="minor" style="margin:4px 0 8px">Verhältnis von Angebot zu Verbrauch über die ganze Spielzeit, verglichen mit dem Mittel der anderen Spieler (Tooltip: Mengen). <b>knapp</b> = deutlich weniger Nachschub als bei den anderen. Rechts die Betriebe, die am längsten auf Waren warteten (Gebäude-Stunden), und was ihnen fehlt.</p>
+      <div class="scroll"><table class="mx"><thead><tr><th>Spieler</th>${labels.map(l => `<th style="text-align:center;white-space:normal;min-width:90px">${esc(l)}</th>`).join('')}<th style="text-align:left;border-left:2px solid var(--border)">wartet am längsten</th><th style="text-align:left">ohne Arbeiter</th></tr></thead><tbody>
+      ${CH.map(p => `<tr><td>${sw(p.slot)}${esc(p.name)}</td>${labels.map(l => { const r = p.chains.ratios.find(x => x.label === l); if (!r || r.ratio == null) return '<td></td>';
+        return `<td style="text-align:center" title="${esc(r.what)}: ${r.have} ÷ ${r.need} = ${fmtD(r.ratio, 2)} (andere ${fmtD(r.median, 2)})"><span class="sw" style="background:${stCol[r.state] || 'transparent'}"></span>${fmtD(r.ratio, 2)}<div class="minor" style="font-size:11px">${r.state || ''}</div></td>`; }).join('')}
+        <td style="text-align:left;white-space:normal;border-left:2px solid var(--border);font-size:12.5px">${p.chains.bottleneck.map(b => `<div style="white-space:nowrap">${esc(D.ger_bld[b.type] || b.type)} ${fmtD(b.hours)} h <span class="minor">(${esc(b.needs)})</span></div>`).join('') || '–'}</td>
+        <td style="text-align:left;white-space:normal;font-size:12.5px">${p.chains.unmanned.map(b => `<div style="white-space:nowrap">${esc(D.ger_bld[b.type] || b.type)} ${fmtD(b.hours)} h</div>`).join('') || '–'}</td></tr>`).join('')}</tbody></table></div>
+      <div class="legend" style="margin-top:6px"><span><span class="sw" style="background:var(--s2)"></span>knapp</span><span><span class="sw" style="background:var(--muted-mark)"></span>wie andere</span><span><span class="sw" style="background:var(--s1)"></span>reichlich</span></div></div>`);
+  }
+  if (S.res) {
+    const RS = S.res, RT = (pid) => byslot[pid].res_totals || {};
+    add(`<h2>Rohstoffpotenzial im eigenen Gebiet</h2><p class="sub">Was ein Spieler in seinem Territorium tatsächlich nutzen könnte, jede Minute aus der Nachsimulation gezählt:
+    freie Bauplätze nach Größe (wie die Bauhilfe des Spiels sie zeigt), Bäume, Steinhaufen, Fisch, jagdbares Wild, die Bodenschätze in den Bergen (die echten Mengen, auch ohne Geologen) sowie die Größe des eigenen, sichtbaren und erkundeten Gebiets.
+    Die Matrix zeigt den Stand am Ende der eigenen Spielzeit, der Tooltip zusätzlich den Höchststand. Mit „normieren“ werden Verläufe unabhängig von der Gebietsgröße vergleichbar, zum Beispiel ob Bäume oder Kohle zur Neige gehen.</p>`);
+    explorer({metrics: RS.metrics, raw: (pid, k) => (RS.series[pid] || {})[k], total: (pid, k) => RT(pid)[k] ? RT(pid)[k][0] : null,
+      defaultSel: P.filter(p => RT(p.slot).trees).map(p => [p.slot, 'trees']), rowNorm: true,
+      rowSel: (pid) => ['trees', 'stones', 'coal', 'iron', 'gold'].filter(k => RS.metrics.some(m => m.key === k)).map(k => [pid, k]),
+      cellTip: (pid, k) => { const t = RT(pid)[k], m = RS.metrics.find(x => x.key === k); return t ? `<b>${esc(byslot[pid].name)}</b> · ${esc(m.label)}<br>am Ende: <b>${t[0]}</b><br>Höchststand: ${t[1]} bei ${fmtT(T0 + (t[2] + 1) * GF_PER_MIN)}` : ''; }});
+    const PU = P.filter(p => p.potential && Object.keys(p.potential).length);
+    if (PU.length) {
+      const keys = [['coal', 'Kohle'], ['iron', 'Eisenerz'], ['gold', 'Gold'], ['spots', 'Bauplätze genutzt']].filter(([k]) => PU.some(p => p.potential[k]));
+      add(`<div class="card" style="margin-top:12px"><b>Wie viel vom Potenzial wird genutzt?</b><p class="minor" style="margin:4px 0 8px">Bodenschätze: abgebaut ÷ (abgebaut + am Ende noch im eigenen Gebiet). Bauplätze: Betriebe ÷ (Betriebe + freie kleine/mittlere/große Plätze) am Ende. Niedrig = Potenzial liegt brach, hoch = bald erschöpft oder dicht bebaut.</p>
+        <table class="mx"><thead><tr><th>Spieler</th>${keys.map(([, l]) => `<th style="text-align:center">${l}</th>`).join('')}</tr></thead><tbody>
+        ${PU.map(p => `<tr><td>${sw(p.slot)}${esc(p.name)}</td>${keys.map(([k]) => { const u = p.potential[k]; if (!u) return '<td></td>';
+          return heatTd(u.pct, 100, Math.round(u.pct) + ' %', `" title="${k === 'spots' ? `${u.used} Betriebe, ${u.free} freie Plätze` : `${u.mined} abgebaut, ${u.left} übrig`}`); }).join('')}</tr>`).join('')}</tbody></table></div>`);
+    }
+  }
+
+  if (S.logi) {
+    const LG = S.logi, LT = (pid) => byslot[pid].logi_totals || {};
+    add(`<h2>Logistik: wie gut arbeitet das Wegenetz?</h2><p class="sub">Jede Ware wird in der Nachsimulation sekündlich verfolgt, vom ersten Auftauchen (an der Flagge des Erzeugers oder im Lager) bis zur Ablieferung.
+    <b>Lieferzeit</b> ist die gesamte Dauer, davon <b>Wartezeit an Flaggen</b> die Zeit, in der die Ware an einer Flagge auf einen Träger wartet, und <b>Wartezeit im Lager</b> die Zeit bis zur Auslagerung.
+    <b>Sekunden pro Feld</b> setzt die Lieferzeit ins Verhältnis zur Luftlinie zwischen Start und Ziel und macht so kurze und lange Strecken vergleichbar.
+    Als <b>Stau</b> zählt eine Flagge mit mindestens 6 wartenden Waren (voll sind 8), bis sie wieder auf 3 sinkt. Zustandswerte sind in der Matrix Durchschnitte über die gespielte Zeit.</p>`);
+    explorer({metrics: LG.metrics, raw: (pid, k) => (LG.series[pid] || {})[k], weight: (pid, k) => (LG.weights[pid] || {})[k],
+      total: (pid, k) => LT(pid)[k] == null ? null : LT(pid)[k], defaultSel: P.filter(p => LT(p.slot).wait_s != null).map(p => [p.slot, 'wait_s']),
+      rowSel: (pid) => [[pid, 'trip_s'], [pid, 'wait_s'], [pid, 'wh_s']]});
+    const BM = [['trip_s', 'Ø Lieferzeit (s)', 1], ['wait_s', 'Ø Wartezeit an Flaggen (s)', 2], ['wh_s', 'Ø Wartezeit im Lager (s)', 3], ['spf', 'Sekunden pro Feld', 4], ['share', 'Anteil der Lieferungen %', 0]];
+    const dcard = add(`<div class="card" style="margin-top:12px"><div class="controls"><b>Nach Entfernung</b> (Luftlinie Start → Ziel in Feldern): <select class="dK">${BM.map(m => `<option value="${m[0]}">${m[1]}</option>`).join('')}</select>
+      <span class="minor">Farbe je Spalte: dunkler = höher. Bei Zeiten ist höher schlechter.</span></div><div class="scroll dT"></div></div>`);
+    function drawDist() {
+      const key = dcard.querySelector('.dK').value, m = BM.find(x => x[0] === key);
+      const val = (pid, b) => { const t = LT(pid), r = t.buckets && t.buckets[b]; if (!r || !r[0]) return null;
+        if (key === 'share') { const n = t.buckets.reduce((a, c) => a + c[0], 0); return 100 * r[0] / n; } return r[m[2]]; };
+      const cols = LG.buckets.map((_, b) => b);
+      const mx = cols.map(b => Math.max(0.01, ...P.map(p => val(p.slot, b) || 0)));
+      const f = (v) => v == null ? '' : key === 'share' ? Math.round(v) + ' %' : v < 10 ? v.toFixed(1).replace('.', ',') : Math.round(v);
+      dcard.querySelector('.dT').innerHTML = `<table class="mx"><thead><tr><th>Spieler</th>${LG.buckets.map(b => `<th style="text-align:center">${b} Felder</th>`).join('')}<th style="text-align:center;border-left:2px solid var(--border)">alle</th></tr></thead><tbody>${P.filter(p => LT(p.slot).buckets).map(p => `<tr><td>${sw(p.slot)}${esc(p.name)}</td>${cols.map(b => { const v = val(p.slot, b); const lvl = v ? Math.min(6, 1 + Math.floor(5.999 * v / mx[b])) : 0;
+        return `<td data-p="${p.slot}" data-b="${b}" style="text-align:center;padding:5px 8px;background:${v == null ? 'transparent' : `var(--seq-${lvl})`};color:${lvl >= 4 ? '#fff' : 'var(--text-primary)'}">${f(v)}</td>`; }).join('')}<td style="text-align:center;border-left:2px solid var(--border)">${key === 'share' ? LT(p.slot).buckets.reduce((a, c) => a + c[0], 0) : f({trip_s: LT(p.slot).trip_s, wait_s: LT(p.slot).wait_s, wh_s: LT(p.slot).wh_s, spf: LT(p.slot).s_per_field}[key])}</td></tr>`).join('')}</tbody></table>`;
+      dcard.querySelectorAll('td[data-b]').forEach(td => { td.addEventListener('mousemove', e => { const r = LT(+td.dataset.p).buckets[+td.dataset.b]; if (!r || !r[0]) return hideTip();
+        showTip(e, `<b>${esc(byslot[+td.dataset.p].name)}</b> · ${LG.buckets[+td.dataset.b]} Felder<br>${r[0]} Lieferungen<br>Ø Lieferzeit <b>${r[1]} s</b><br>davon an Flaggen ${r[2]} s, im Lager ${r[3]} s<br>${String(r[4]).replace('.', ',')} s pro Feld`); }); td.addEventListener('mouseleave', hideTip); });
+    }
+    dcard.querySelector('.dK').onchange = drawDist; drawDist();
+  }
+  // ---------- Military, construction, network, border ----------
+  if (S.struct) {
+    const ST = (pid) => byslot[pid].struct_totals || {};
+    add(`<h2>Militär, Bauen, Wegenetz und Grenze</h2><p class="sub"><b>Militär</b>: Gebäude und Soldaten, Anteil der Soldaten in Gebäuden direkt an der Grenze, Ø Rang (0 = Gefreiter, 4 = General), eroberte und verlorene Militärgebäude.
+    <b>Bauen</b>: offene Baustellen, Ø Zeit vom Setzen bis zur Fertigstellung, abgebrochene Baustellen, verlorene oder abgerissene Betriebe. <b>Wegenetz</b>: Straßenlänge, Flaggen je 10 Straßenfelder (mehr Flaggen = mehr Träger), Anteil Eselstraßen, Straßenfelder je Betrieb.
+    <b>Lager</b>: Anzahl Lagerhäuser (mit Hauptquartier und Häfen) und Weg vom Betrieb zum nächsten Lager. <b>Grenze</b>: Land je Militärgebäude, Kompaktheit des Gebiets (100 % ≈ kreisrund, niedriger = ausgefranst) und Anteil der Grenze, die an Gegner stößt.
+    Zustandswerte sind Durchschnitte über die Spielzeit, Ereignisse Summen.</p>`);
+    explorer({metrics: S.struct.metrics, raw: (pid, k) => (S.struct.series[pid] || {})[k], weight: (pid, k) => (S.struct.weights[pid] || {})[k],
+      total: (pid, k) => ST(pid)[k], defaultSel: P.filter(p => ST(p.slot).troops != null).map(p => [p.slot, 'border_troops']),
+      rowSel: (pid) => [[pid, 'troops'], [pid, 'mil_bld'], [pid, 'sites_open']],
+      cellTip: (pid, k) => { const v = ST(pid)[k], m = S.struct.metrics.find(x => x.key === k); const p = byslot[pid];
+        return `<b>${esc(p.name)}</b> · ${esc(m.label)}: <b>${v == null ? '–' : fmtD(v, v < 10 ? 2 : 0)}</b>${k === 'gained' && p.attack_success != null ? `<br>${p.waves} eigene Angriffsserien → ${fmtD(p.attack_success, 2)} Eroberungen je Serie` : ''}`; }});
+  }
+}
+
+// ---------- Map ----------
+if (D.sim && D.sim.geo) {
+  const G = D.sim.geo, w = G.w, h = G.h, TER = D.sim.territory;
+  const dec = (b64) => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const t1 = dec(G.t1), t2 = dec(G.t2), alt = dec(G.altitude), obj = dec(G.objects);
+  const pal = G.terrains.map(t => [parseInt(t.color.slice(1, 3), 16), parseInt(t.color.slice(3, 5), 16), parseInt(t.color.slice(5, 7), 16)]);
+  const terr = TER.map(t => { const a = new Uint8Array(w * h); let o = 0; for (let i = 0; i < t.rle.length; i += 2) { a.fill(t.rle[i], o, o + t.rle[i + 1]); o += t.rle[i + 1]; } return {gf: t.gf, a, jams: t.jams || []}; });
+  const hasJams = terr.some(t => t.jams.length);
+  let jamPts = [];
+  add(`<h2>Karte: Gelände, Territorium, Angriffe und Staus</h2><p class="sub">Gelände aus der Simulation mit Höhenschattierung, Bäumen (dunkel) und Steinen (grau). Darüber liegt das Territorium im gewählten Zeitpunkt, alle 5 Minuten, mit Abspielen. Für den gewählten Spieler erscheinen seine Baustellen bis zu diesem Zeitpunkt und die Angriffsziele als Kreuze.
+  Rote Kreise sind gestaute Flaggen (mindestens 6 wartende Waren), wahlweise aus den 5 Minuten vor dem Zeitpunkt oder aufsummiert. Ist ein Spieler gewählt, nur seine.</p>`);
+  const card = add(`<div class="card"><div class="controls">
+    <button id="mPlay">▶</button><input type="range" id="mT" min="0" max="${terr.length - 1}" value="${terr.length - 1}" style="width:340px"> <b id="mTl"></b>
+    <label><input type="checkbox" id="mTer" checked> Territorium</label>
+    Spieler: <select id="mSel"><option value="-1">– keiner –</option>${P.map(p => `<option value="${p.slot}">${esc(p.name)}</option>`).join('')}</select>
+    <label><input type="checkbox" id="mAtt" checked> Angriffe</label>
+    ${hasJams ? `Staus: <select id="mJam"><option value="win">in den 5 min davor</option><option value="cum">gesamt bis hier</option><option value="off">aus</option></select>` : ''}</div><div class="legend" id="mLeg"></div></div>`);
+  const sx = Math.min(1100 / (w + 0.5), 6), sy = sx * 0.62, CW = Math.ceil((w + 0.5) * sx), CH = Math.ceil(h * sy);
+  const dpr = window.devicePixelRatio || 1;
+  const cv = document.createElement('canvas'); cv.width = CW * dpr; cv.height = CH * dpr; cv.style.width = '100%'; cv.style.maxWidth = CW + 'px'; cv.style.display = 'block'; cv.style.borderRadius = '6px';
+  card.appendChild(cv); const ctx = cv.getContext('2d'); ctx.scale(dpr, dpr);
+  const nx = (x, y) => (x + (y & 1) * 0.5) * sx, ny = (y) => y * sy;
+  // Base layer: terrain colour (both triangles), hill shading from the altitude slope, trees and stones
+  const base = document.createElement('canvas'); base.width = CW; base.height = CH; const bctx = base.getContext('2d');
+  const img = bctx.createImageData(CW, CH);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x, c1 = pal[t1[i]] || [128, 128, 128], c2 = pal[t2[i]] || c1;
+    const left = alt[y * w + ((x + w - 1) % w)], up = alt[((y + h - 1) % h) * w + x];
+    let f = 1 + (alt[i] - left) * 0.07 + (alt[i] - up) * 0.04; f = Math.max(0.55, Math.min(1.45, f));
+    let r = (c1[0] + c2[0]) / 2 * f, g = (c1[1] + c2[1]) / 2 * f, b = (c1[2] + c2[2]) / 2 * f;
+    if (obj[i] === 1) { r = r * 0.45 + 22; g = g * 0.45 + 52; b = b * 0.45 + 18; }
+    else if (obj[i] === 2) { r = r * 0.35 + 110; g = g * 0.35 + 110; b = b * 0.35 + 110; }
+    const x0 = Math.floor(nx(x, y)), y0 = Math.floor(ny(y)), x1 = Math.floor(nx(x, y) + sx) + 1, y1 = Math.floor(ny(y) + sy) + 1;
+    for (let py = y0; py < Math.min(y1, CH); py++) for (let px = x0; px < Math.min(x1, CW); px++) { const o = (py * CW + px) * 4; img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = b; img.data[o + 3] = 255; }
+  }
+  bctx.putImageData(img, 0, 0);
+  const slotColor = (slot) => { const v = getComputedStyle(document.querySelector('.viz-root')).getPropertyValue(`--s${(slot % 8) + 1}`).trim(); return v || '#888'; };
+  const hexA = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
+  const identAt = (slot, gf) => P.find(p => p.game_slot === slot && activeIn(p, gf)) || P.filter(p => p.game_slot === slot).pop();
+  const MIL = new Set(['Barracks','Guardhouse','Watchtower','Fortress','Catapult']);
+  function draw() {
+    const ti = +card.querySelector('#mT').value, T = terr[ti], gf = T.gf; card.querySelector('#mTl').textContent = fmtT(gf);
+    ctx.clearRect(0, 0, CW, CH); ctx.drawImage(base, 0, 0);
+    const slots = new Set();
+    if (card.querySelector('#mTer').checked) {
+      const fills = {}, borders = {};
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const o = T.a[y * w + x]; if (!o) continue; slots.add(o - 1);
+        const isB = T.a[y * w + (x + 1) % w] !== o || T.a[((y + 1) % h) * w + x] !== o || T.a[y * w + (x + w - 1) % w] !== o || T.a[((y + h - 1) % h) * w + x] !== o;
+        (isB ? (borders[o] = borders[o] || []) : (fills[o] = fills[o] || [])).push(x, y); }
+      for (const o in fills) { ctx.fillStyle = hexA(slotColor(o - 1), 0.26); const a = fills[o]; for (let i = 0; i < a.length; i += 2) ctx.fillRect(nx(a[i], a[i + 1]), ny(a[i + 1]), sx + 0.6, sy + 0.6); }
+      for (const o in borders) { ctx.fillStyle = hexA(slotColor(o - 1), 0.95); const a = borders[o]; for (let i = 0; i < a.length; i += 2) ctx.fillRect(nx(a[i], a[i + 1]), ny(a[i + 1]), sx + 0.6, sy + 0.6); }
+    }
+    const pid = +card.querySelector('#mSel').value;
+    if (pid >= 0) { const p = byslot[pid], c = slotColor(p.color);
+      p.sites.filter(s => s[2] <= gf).forEach(([pt, b]) => { const cx = nx(pt[0], pt[1]) + sx / 2, cy = ny(pt[1]) + sy / 2;
+        ctx.fillStyle = c; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
+        if (MIL.has(b)) { ctx.fillRect(cx - 3.5, cy - 3.5, 7, 7); ctx.strokeRect(cx - 3.5, cy - 3.5, 7, 7); } else { ctx.beginPath(); ctx.arc(cx, cy, 2.6, 0, 7); ctx.fill(); ctx.stroke(); } });
+      if (card.querySelector('#mAtt').checked) { ctx.strokeStyle = '#111'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+        p.attacks.filter(a => a.gf <= gf).forEach(a => { const cx = nx(a.pt[0], a.pt[1]) + sx / 2, cy = ny(a.pt[1]) + sy / 2, r = 4;
+          ctx.beginPath(); ctx.moveTo(cx - r, cy - r); ctx.lineTo(cx + r, cy + r); ctx.moveTo(cx - r, cy + r); ctx.lineTo(cx + r, cy - r); ctx.stroke(); }); } }
+    jamPts = [];
+    const jsel = card.querySelector('#mJam'), jm = jsel ? jsel.value : 'off';
+    if (jm !== 'off') {
+      const acc = new Map();
+      terr.slice(jm === 'cum' ? 0 : ti, ti + 1).forEach(t => t.jams.forEach(([x, y, iid, secs, mxw]) => {
+        if (pid >= 0 && iid !== pid) return; const k = x + ',' + y; const a = acc.get(k) || {x, y, iid, secs: 0, mxw: 0}; a.secs += secs; a.mxw = Math.max(a.mxw, mxw); acc.set(k, a); }));
+      jamPts = [...acc.values()].sort((a, b) => a.secs - b.secs);
+      const ref = jm === 'cum' ? Math.max(60, ...jamPts.map(j => j.secs)) : 300;
+      jamPts.forEach(j => { const cx = nx(j.x, j.y) + sx / 2, cy = ny(j.y) + sy / 2; j.cx = cx; j.cy = cy; j.r = 2.5 + 7 * Math.sqrt(Math.min(1, j.secs / ref));
+        ctx.beginPath(); ctx.arc(cx, cy, j.r, 0, 7); ctx.fillStyle = 'rgba(214,40,40,0.78)'; ctx.fill(); ctx.lineWidth = 1.5; ctx.strokeStyle = '#fff'; ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx, cy, j.r + 1.6, 0, 7); ctx.lineWidth = 1.4; ctx.strokeStyle = slotColor(byslot[j.iid].color); ctx.stroke(); });
+    }
+    card.querySelector('#mLeg').innerHTML = (jm !== 'off' ? `<span><svg width="14" height="14" style="vertical-align:-2px"><circle cx="7" cy="7" r="5" fill="rgba(214,40,40,0.78)" stroke="#fff"/></svg> Stau (Größe = Dauer, Ring = Besitzer)</span>` : '') + [...slots].sort((a, b) => a - b).map(s => { const p = identAt(s, gf); return `<span><span class="sw" style="background:${cslot(s)}"></span>${esc(p ? p.name : 'Slot ' + s)}</span>`; }).join('');
+  }
+  cv.addEventListener('mousemove', e => { const r = cv.getBoundingClientRect(); const mx = (e.clientX - r.left) * CW / r.width, my = (e.clientY - r.top) * CH / r.height;
+    const y = Math.max(0, Math.min(h - 1, Math.floor(my / sy))), x = Math.max(0, Math.min(w - 1, Math.floor(mx / sx - (y & 1) * 0.5))), i = y * w + x;
+    const T = terr[+card.querySelector('#mT').value], o = T.a[i], p = o ? identAt(o - 1, T.gf) : null;
+    const sites = P.flatMap(q => q.sites.filter(s => s[0][0] === x && s[0][1] === y).map(s => `${esc(q.name)}: ${esc(D.ger_bld[s[1]] || s[1])} (${fmtT(s[2])})`));
+    const jam = jamPts.slice().reverse().find(j => Math.hypot(j.cx - mx, j.cy - my) <= j.r + 2);
+    const jamTxt = jam ? `<b style="color:#d62828">Stau</b> an Flagge (${jam.x}, ${jam.y}) von ${esc(byslot[jam.iid].name)}: ${jam.secs >= 60 ? Math.floor(jam.secs / 60) + ' min ' : ''}${jam.secs % 60} s, bis zu ${jam.mxw} Waren<br>` : '';
+    showTip(e, `${jamTxt}<b>(${x}, ${y})</b> ${esc(G.terrains[t1[i]] ? G.terrains[t1[i]].name : '')} · Höhe ${alt[i]}${obj[i] === 1 ? ' · Bäume' : obj[i] === 2 ? ' · Stein' : ''}<br>Besitzer bei ${fmtT(T.gf)}: <b>${p ? esc(p.name) : '–'}</b>${sites.length ? '<br>' + sites.slice(0, 4).join('<br>') : ''}`); });
+  cv.addEventListener('mouseleave', hideTip);
+  let timer = null;
+  card.querySelector('#mPlay').onclick = () => { const b = card.querySelector('#mPlay'), sl = card.querySelector('#mT');
+    if (timer) { clearInterval(timer); timer = null; b.textContent = '▶'; return; }
+    if (+sl.value >= terr.length - 1) sl.value = 0; b.textContent = '❚❚';
+    timer = setInterval(() => { if (+sl.value >= terr.length - 1) { clearInterval(timer); timer = null; b.textContent = '▶'; return; } sl.value = +sl.value + 1; draw(); }, 450); };
+  ['#mT', '#mTer', '#mSel', '#mAtt', '#mJam'].forEach(q => { const n = card.querySelector(q); if (n) n.addEventListener('input', draw); });
+  document.getElementById('themeBtn').addEventListener('click', () => setTimeout(draw, 0));
+  draw();
+} else {
+add(`<h2>Karte: Baustellen und Angriffe</h2><p class="sub">Alle im Replay gesetzten Baustellen (grau). Der gewählte Spieler ist farbig, Quadrate sind Militärgebäude, Kreuze seine Angriffsziele. Koordinaten wie im Spiel, Kartengröße aus den Daten geschätzt. Mit Simulation erscheinen hier Gelände und Territorium.</p>`);
+{
+  const card = add(`<div class="card"><div class="controls">Spieler: <select id="mapSel">${P.map(p => `<option value="${p.slot}">${esc(p.name)}</option>`).join('')}</select>
+  <label><input type="checkbox" id="mapAtt" checked> Angriffe zeigen</label></div></div>`);
+  const MW = D.map_w, MH = D.map_h, S = Math.min(1100 / MW, 700 / MH), W = MW * S, H = MH * S;
+  const svg = svgBox(W, H); svg.style.maxWidth = W + 'px'; card.appendChild(svg);
+  const MIL = new Set(['Barracks','Guardhouse','Watchtower','Fortress','Catapult']);
+  function draw() {
+    svg.innerHTML = ''; const sel = +document.getElementById('mapSel').value, showA = document.getElementById('mapAtt').checked;
+    el('rect', {x: 0, y: 0, width: W, height: H, fill: 'var(--surface-0)', rx: 6}, svg);
+    P.forEach(p => { if (p.slot === sel) return; p.sites.forEach(([pt]) => el('circle', {cx: pt[0] * S, cy: pt[1] * S, r: 1.8, fill: 'var(--muted-mark)'}, svg)); });
+    const p = byslot[sel];
+    p.sites.forEach(([pt, b, gf]) => { const m = MIL.has(b);
+      const shape = m ? el('rect', {x: pt[0] * S - 3.5, y: pt[1] * S - 3.5, width: 7, height: 7, rx: 1.5, fill: col(sel), stroke: 'var(--surface-1)', 'stroke-width': 1}, svg)
+                      : el('circle', {cx: pt[0] * S, cy: pt[1] * S, r: 2.8, fill: col(sel), 'fill-opacity': .75}, svg);
+      shape.addEventListener('mousemove', e => showTip(e, `<b>${esc(D.ger_bld[b] || b)}</b> (${pt.join(', ')})<br>gesetzt bei ${fmtT(gf)}`)); shape.addEventListener('mouseleave', hideTip); });
+    if (showA) { const agg = {}; p.attacks.forEach(a => { const k = a.pt.join(','); (agg[k] = agg[k] || {pt: a.pt, n: 0, s: 0, t: a.target, first: a.gf}); agg[k].n++; agg[k].s += a.soldiers; });
+      Object.values(agg).forEach(a => { const cx = a.pt[0] * S, cy = a.pt[1] * S, r = 4 + Math.min(6, Math.sqrt(a.s));
+        el('path', {d: `M${cx - r},${cy - r}L${cx + r},${cy + r}M${cx - r},${cy + r}L${cx + r},${cy - r}`, stroke: 'var(--text-primary)', 'stroke-width': 2, 'stroke-linecap': 'round'}, svg);
+        const hit = el('circle', {cx, cy, r: r + 3, fill: 'transparent'}, svg);
+        hit.addEventListener('mousemove', e => showTip(e, `<b>Angriffsziel (${a.pt.join(', ')})</b><br>${a.n} Befehle, ${a.s} Soldaten<br>erstmals ${fmtT(a.first)}<br>Besitzer vermutlich: ${esc(pname(a.t))}`)); hit.addEventListener('mouseleave', hideTip); }); }
+  }
+  card.querySelector('#mapSel').onchange = draw; card.querySelector('#mapAtt').onchange = draw; draw();
+}
+}
+
+// ---------- Player cards ----------
+add(`<h2>Spielerprofile und Hinweise</h2><p class="sub">Stilwerte 0–100 im Vergleich zum stärksten menschlichen Spieler dieser Partie. KI-Werte sind bei 100 gekappt. ${D.sim ? 'Die Hinweise kommen aus den Befehlen und aus der Nachsimulation (Land, Produktivität, Produktion).' : 'Die Hinweise entstehen aus Regeln über die Befehle, nicht aus dem Spielzustand.'}</p>`);
+{
+  const grid = add(`<div class="players"></div>`);
+  const axes = [['Aktivitaet', 'Aktivität'], ['Aggression', 'Aggression'], ['Expansion', 'Expansion'], ['Wirtschaft', 'Wirtschaft'], ['Mikro', 'Mikro']].concat(D.sim ? [['Produktion', 'Produktion']] : []);
+  P.forEach(p => {
+    const top = Object.entries(p.bld_types).slice(0, 6).map(([b, n]) => `${n}× ${esc(D.ger_bld[b] || b)}`).join(', ');
+    const spec = Object.entries(p.specialists).map(([j, n]) => `${n}× ${j === 'Geologist' ? 'Geologe' : j === 'Scout' ? 'Späher' : j}`).join(', ');
+    const ms = p.military_settings ? p.military_settings.map((v, i) => `${['Rekrut.','Verteid.-Stärke','Verteid. aussenden','Angreifer','Inland','Mitte','Hafen','Grenze'][i]} ${v}/${[10,5,5,5,8,8,8,8][i]}`).join(' · ') : 'nicht verändert';
+    grid.appendChild($(`<div class="card pc">
+      <h3>${sw(p.slot)}${esc(p.name)}</h3>
+      <div class="meta">${esc(p.nation)} · Team ${p.team || '–'}${p.ai ? ' · KI ' + esc(p.ai_desc) : ''} · erste Aktion ${p.first_gf ? fmtT(p.first_gf) : '–'}, letzte ${p.last_gf ? fmtT(p.last_gf) : '–'}${multi || p.spans.length > 1 || p.spans[0][0] !== T0 || p.spans[p.spans.length - 1][1] !== T1 ? `<br>gespielt: ${p.spans.map(([a, b]) => fmtT(a) + ' – ' + fmtT(b)).join(', ')}` : ''}</div>
+      <div>${p.tags.map(t => `<span class="tag" title="${esc(t.why)}">${t.tag}</span>`).join('')}</div>
+      <div class="bars">${axes.map(([k, l]) => `<span>${l}</span><div class="track"><div class="fill" style="width:${p.style[k]}%;background:${col(p.slot)}"></div></div><span class="num">${p.style[k]}</span>`).join('')}</div>
+      <ul class="hints">${p.hints.map(h => `<li class="${h.level}">${esc(h.text)}</li>`).join('') || '<li class="info">Keine Auffälligkeiten.</li>'}</ul>
+      <details><summary>Details</summary><div class="minor" style="margin-top:6px">
+        <div><b>Häufigste Baustellen:</b> ${top || '–'}</div>
+        <div><b>Straßen:</b> ${p.roads} gebaut (${p.road_len} Segmente, ${p.boat_roads} Bootsstraßen), ${p.road_destroy} Straßen/Flaggen entfernt, ${p.road_upgrades} Eselstraßen</div>
+        <div><b>Abriss:</b> ${p.destroyed} gesamt, davon ${p.destroyed_new} im Replay gesetzt (${p.destroyed_mil} Militär), ${p.destroyed_unknown} aus dem Spielstand</div>
+        <div><b>Angriffe:</b> ${p.attack_count} Befehle, ${p.soldiers_sent} Soldaten, ${p.waves} Serien, ${p.small_attacks} mit 1–2 Soldaten, erster bei ${p.first_attack_gf ? fmtT(p.first_attack_gf) : '–'}</div>
+        <div><b>Truppen:</b> ${p.troop_limit_actions} Truppenlimit-, ${p.reserve_actions} Reserve-Aktionen, Münzen ${p.coins_on}× an / ${p.coins_off}× aus</div>
+        <div><b>Militäreinstellungen (zuletzt):</b> ${ms}</div>
+        <div><b>Wirtschaft:</b> ${p.tool_changes} Werkzeug-Änderungen (${p.tools_ordered} bestellt), ${p.inventory_actions} Lager-Einstellungen, ${p.production_toggles}× Produktion an/aus</div>
+        <div><b>Spezialisten:</b> ${spec || '–'}</div>
+      </div></details></div>`));
+  });
+}
+
+// ---------- Chat ----------
+if (D.chats.length) {
+  add(`<h2>Chat</h2>`);
+  add(`<div class="card scroll chat"><table><tbody>${D.chats.map(c => `<tr><td style="width:80px;color:var(--text-secondary)">${fmtT(c.gf)}</td><td style="width:200px">${sw(c.player)}${esc(pname(c.player))}</td><td style="width:80px;color:var(--text-secondary)">${c.dest === 'Allies' ? 'Team' : c.dest === 'All' ? 'Alle' : esc(c.dest)}</td><td>${esc(c.msg)}</td></tr>`).join('')}</tbody></table></div>`);
+}
+
+add(`<h2>Grenzen dieser Auswertung</h2><div class="card minor">
+${D.sim ? 'Produktion, Lager, Land, Territorium und Gelände stammen aus einer Nachsimulation mit replay-stats. Sie ist nur dann exakt, wenn die Simulation synchron blieb (siehe oben). Die Produktion ist in die 14 Warengruppen der Spielstatistik zusammengefasst.' : 'Ausgewertet werden nur die aufgezeichneten Befehle. Ob ein Gebäude fertig wurde, ob ein Angriff erfolgreich war, Lagerbestände, Soldatenränge und Landfläche stehen nicht im Replay. Dafür müsste man das Replay ohne Grafik nachsimulieren.'}
+${D.map_type === 'Savegame' ? `Dieses Replay startet aus einem Spielstand (${fmtT(T0)}). Alles, was vorher gebaut wurde, ist hier unsichtbar.` : ''}
+${multi ? ' Die Teile werden am Speicherpunkt aneinandergehängt. Übernimmt jemand anderes oder eine KI einen Slot, erscheint das als eigener Spieler in derselben Farbe.' : ''}
+${D.parse_errors ? ` ${D.parse_errors} Befehlsblöcke konnten nicht gelesen werden.` : ''}</div>`);
+</script>
+</body>
+</html>
