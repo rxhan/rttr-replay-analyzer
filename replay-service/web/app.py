@@ -16,6 +16,7 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.wsgi import FileWrapper
 
+import admin_api
 import store
 import worker_api
 
@@ -36,6 +37,7 @@ if os.environ.get("TRUST_PROXY") == "1":  # only behind our own reverse proxy
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 store.init()
 app.register_blueprint(worker_api.api)
+app.register_blueprint(admin_api.api)
 
 
 @app.after_request
@@ -56,7 +58,7 @@ def security_headers(resp):
 @app.errorhandler(HTTPException)
 def http_error(e):
     text = {404: "Diese Seite gibt es nicht oder nicht mehr.", 413: f"Der Upload ist größer als {MAX_UPLOAD_MB} MB."}
-    msg = e.description if e.code in (400, 403, 429, 503) else text.get(e.code, "Die Anfrage ist fehlgeschlagen.")
+    msg = e.description if e.code in (400, 403, 409, 429, 503) or e.code == 404 and request.blueprint == "admin" else text.get(e.code, "Die Anfrage ist fehlgeschlagen.")
     if request.path.startswith("/api/"):
         return jsonify(error=msg), e.code
     return render_template("error.html", message=msg), e.code
@@ -97,13 +99,15 @@ def read_revision(known, path, name):
 @app.get("/")
 def index():
     with store.connect() as db:
-        ready, online = store.engines(db)[0], store.online(db)
+        ready, online, closed = store.engines(db)[0], store.online(db), store.setting(db, "uploads_closed") == "1"
     versions = sorted(({"revision": r, "date": d} for r, d in ready.items()), key=lambda e: e["date"], reverse=True)
     return render_template("index.html", max_files=MAX_FILES, max_mb=MAX_UPLOAD_MB, keep_days=store.KEEP_DAYS,
-                           engines=versions, online=online)
+                           engines=versions, online=online, closed=closed, keep_failed_days=store.KEEP_FAILED_DAYS)
 
 
 def check_limits(db, who):
+    if store.setting(db, "uploads_closed") == "1":
+        abort(503, "Zurzeit werden keine Uploads angenommen. Bitte versuche es später noch einmal.")
     recent = db.execute("SELECT COUNT(*) FROM jobs WHERE ip_hash=? AND created>?",
                         (who, store.now() - 3600)).fetchone()[0]
     if recent >= JOBS_PER_HOUR:

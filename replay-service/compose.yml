@@ -1,6 +1,7 @@
-# Two halves, chosen with COMPOSE_PROFILES in .env (see .env.example):
+# Parts, chosen with COMPOSE_PROFILES in .env (see .env.example):
 #   public   web site and queue, small, reachable from the internet
 #   worker   simulation, needs computing power but no open port
+#   admin    pages for the operator, only for the own network, on the machine of a worker
 # Start:          docker compose up -d --build
 # Versions are built on demand; by hand: docker compose exec builder bash /opt/engine/build_engine.sh <revision>
 name: rttr-replays
@@ -26,6 +27,7 @@ x-web: &web
     JOBS_PER_HOUR: ${JOBS_PER_HOUR:-10}
     MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-64}
     MIN_FREE_MB: ${MIN_FREE_MB:-2048}
+    KEEP_FAILED_DAYS: ${KEEP_FAILED_DAYS:-3}
     TRUST_PROXY: 1
     TMPDIR: /data/tmp       # uploads while they are read
   volumes: ["data:/data"]
@@ -92,7 +94,9 @@ services:
     <<: *hardened
     profiles: [worker]
     image: rttr-replays-worker
-    build: worker
+    build: &worker-build
+      context: worker
+      additional_contexts: {site: web/static}
     networks: [uplink, inner]   # inner: web site on the same machine
     tmpfs: ["/tmp:size=64m,mode=1777"]
     mem_limit: 512m
@@ -103,6 +107,23 @@ services:
       ALLOW_HTTP: ${ALLOW_HTTP:-0}
       SPOOL_DIRS: /spool/1,/spool/2
     volumes: ["engines:/engines:ro", "requests:/requests", "spool1:/spool/1", "spool2:/spool/2"]
+
+  admin:
+    <<: *hardened
+    profiles: [admin]
+    image: rttr-replays-worker
+    build: *worker-build
+    command: ["gunicorn", "--bind", "0.0.0.0:8000", "--workers", "1", "--threads", "8", "--worker-tmp-dir", "/tmp", "--no-control-socket", "admin:app"]
+    ports: ["${ADMIN_BIND:-127.0.0.1:8081}:8000"]
+    networks: [uplink, inner]
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    mem_limit: 256m
+    pids_limit: 32
+    environment:
+      SERVER_URL: ${SERVER_URL:-http://web:8000}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      ALLOW_HTTP: ${ALLOW_HTTP:-0}
+    volumes: ["admin:/admin", "engines:/engines", "requests:/requests", "buildcache:/cache:ro"]
 
   # One sandbox = one analysis at a time. Each exits after its job and is restarted clean.
   sandbox1:
@@ -136,6 +157,7 @@ networks:
 
 volumes:
   data:
+  admin:
   proxy:
   engines:
   buildcache:

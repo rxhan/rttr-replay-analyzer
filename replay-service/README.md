@@ -2,7 +2,7 @@
 
 Webseite, auf der man Replays hochlädt und als Report zurückbekommt. Nutzt den Analyzer aus `../replay-analyzer`.
 
-Der Dienst besteht aus zwei Hälften, die auf einem oder auf zwei Rechnern laufen:
+Der Dienst besteht aus zwei Hälften, die auf einem oder auf zwei Rechnern laufen, dazu kommt eine [Verwaltung](#verwaltung) fürs eigene Netz:
 
 ```
 public (klein, im Internet)                      worker (Rechenleistung, kein offener Port)
@@ -27,7 +27,7 @@ Browser ─► proxy ─┬► web ────┐                ┌── work
 - **sandbox**: liest und simuliert die Replays. Kein Netz, keine Datenbank, kein Token, schreibgeschütztes System, begrenzter Speicher. Beendet sich nach jedem Auftrag und startet leer neu.
 - **builder**: baut `replay-stats` für jede RTTR-Revision, die zum ersten Mal hochgeladen wird, in das Volume `engines`. Nur Commits aus Branches und Tags des offiziellen Repositorys ab v0.9.5. Bekommt vom worker nur die Revision, nie Replays.
 
-Mehrere Teile einer Partie werden automatisch erkannt und zusammengefügt; verschiedene Partien in einem Upload ergeben je einen Report. Replays werden nach der Auswertung auf beiden Seiten gelöscht, Reports nach 30 Tagen. IP-Adressen werden nur als Pseudonym für das Upload-Limit gespeichert, höchstens etwa zwei Stunden oder bis der Auftrag fertig ist. Das Zugriffsprotokoll des proxy enthält nur gekürzte Adressen und keine Links zu Reports. Der worker erfährt keine IP-Adressen.
+Mehrere Teile einer Partie werden automatisch erkannt und zusammengefügt; verschiedene Partien in einem Upload ergeben je einen Report. Replays werden nach der Auswertung auf beiden Seiten gelöscht, Reports nach 30 Tagen. Schlägt eine Auswertung fehl, bleiben die Replays höchstens 3 Tage auf der Webseite, damit sie wiederholt werden kann (`KEEP_FAILED_DAYS`; zusammen höchstens 500 MB, die ältesten gehen zuerst). IP-Adressen werden nur als Pseudonym für das Upload-Limit gespeichert, höchstens etwa zwei Stunden oder bis der Auftrag fertig ist. Das Zugriffsprotokoll des proxy enthält nur gekürzte Adressen und keine Links zu Reports. Der worker erfährt keine IP-Adressen.
 
 ## Einrichten (Debian 13)
 
@@ -71,6 +71,22 @@ Dann `docker compose up -d --build`, und `docker compose logs worker` meldet `co
 - Über `http://` verweigert der Worker die Arbeit, weil das Token sonst lesbar wäre. Für Tests im eigenen Netz: `ALLOW_HTTP=1`.
 
 Die Schnittstelle ist in [web/worker_api.py](web/worker_api.py) beschrieben.
+
+## Verwaltung
+
+Eine Seite für den Betreiber, die auf dem Rechner des Workers läuft und nur im eigenen Netz erreichbar ist. Die öffentliche Webseite hat keine Anmeldeseite, nur die Schnittstelle [web/admin_api.py](web/admin_api.py) mit eigenem Token.
+
+- **Warteschlange:** Aufträge abbrechen, vorziehen, fehlgeschlagene neu starten, löschen. Auswertung pausieren, Uploads sperren.
+- **Worker:** wer ist online, Token erzeugen und sperren.
+- **RTTR-Versionen:** Builds dieses Rechners mit Protokoll, gescheiterte erneut bauen, Versionen vorab bauen.
+
+Einrichten:
+
+1. Auf dem Server der Webseite: `docker compose exec web python workers.py admin` gibt `ADMIN_TOKEN=...` aus. Ein neuer Aufruf ersetzt das alte Token.
+2. Auf dem Rechner des Workers in `.env`: `COMPOSE_PROFILES=worker,admin`, `ADMIN_TOKEN` und `ADMIN_BIND` (z. B. `0.0.0.0:8081`), dann `docker compose up -d --build`.
+3. Dort das Passwort festlegen: `docker compose exec admin python admin.py password`. Ein neues Passwort beendet alle Anmeldungen. Nach 5 falschen Versuchen ist die Anmeldung eine Minute gesperrt.
+
+Die Seite nimmt nur Anfragen von privaten Adressen an. Trotzdem keinen Port dafür im Router freigeben: Sie läuft ohne HTTPS, das Passwort ist also im eigenen Netz mitlesbar. Deshalb dafür ein eigenes Passwort nehmen.
 
 ## Öffentlicher Betrieb
 
@@ -150,7 +166,7 @@ docker compose exec builder sh -c 'tail -n 40 /cache/logs/*.log'          # Buil
 docker compose exec builder bash /opt/engine/build_engine.sh <revision>   # von Hand
 ```
 
-Eine Quelle passt für alle Versionen: `replay-stats/compat.h` gleicht Unterschiede der Schnittstelle aus, `camelcase.sed` benennt für Stände nach `ef9709b6` die Methoden um. Die Patches in `patches/default` gelten bis `ef9709b6`, die in `patches/camelcase` danach, ein Ordner `patches/<rev8>` hat Vorrang. Passt eine neue Version nicht mehr, werden ihre Uploads nach dem dritten Versuch abgelehnt; nach einer Korrektur das Image neu bauen und `/engines/<rev8>.failed` löschen (sonst nach einem Tag von selbst).
+Eine Quelle passt für alle Versionen: `replay-stats/compat.h` gleicht Unterschiede der Schnittstelle aus, `camelcase.sed` benennt für Stände nach `ef9709b6` die Methoden um. Die Patches in `patches/default` gelten bis `ef9709b6`, die in `patches/camelcase` danach, ein Ordner `patches/<rev8>` hat Vorrang. Passt eine neue Version nicht mehr, werden ihre Uploads nach dem dritten Versuch abgelehnt; nach einer Korrektur das Image neu bauen und in der Verwaltung „Erneut bauen“ wählen (sonst nach einem Tag von selbst).
 
 Geprüft mit echten Replays (Prüfsummen im Replay gegen die Nachsimulation, Ergebnis siehe unten):
 
@@ -173,5 +189,6 @@ Stände nach `ef9709b6` sind nur auf Bau und Start geprüft, weil es noch keine 
 
 ```bash
 python dev.py                             # ohne Docker und ohne Abschottung, http://localhost:8090
+                                          # Verwaltung auf 8091, Passwort: dev-password
 python -m unittest discover -s tests
 ```

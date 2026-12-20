@@ -1,0 +1,26 @@
+/* In addition to style.css of the public site */
+header, main { max-width: 1040px; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.login main { max-width: 440px; }
+main { padding-bottom: 48px; }
+h2 { font-size: 20px; margin-top: 44px; }
+.dim { color: var(--dim); font-size: 14px; }
+.good { color: var(--good); }
+.stale { opacity: .55; }
+.table { overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin: 14px 0; }
+table { width: 100%; min-width: 640px; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-size: 14px; color: var(--dim); font-weight: 600; }
+th, td { padding: 10px 14px; vertical-align: top; }
+td { border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+td:first-child { min-width: 180px; }
+td:nth-child(3) { white-space: nowrap; }
+.acts { display: flex; gap: 8px; justify-content: flex-end; }
+.acts button { padding: 4px 12px; font-size: 14px; white-space: nowrap; }
+input { font: inherit; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--text); min-width: 0; }
+.login input { width: 100%; margin-top: 6px; }
+#token-value { overflow-wrap: anywhere; user-select: all; }
+dialog { width: min(1000px, 94vw); border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); padding: 20px; }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+dialog h2 { margin: 0 0 12px; }
+pre { max-height: 60vh; overflow: auto; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

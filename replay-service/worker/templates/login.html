@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Anmelden – RTTR Replay-Analyse</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/admin.css">
+</head>
+<body class="login">
+<main>
+  <h1>Verwaltung der Replay-Analyse</h1>
+  {% if error %}<p class="panel error" role="alert">{{ error }}</p>{% endif %}
+  {% if ready %}
+  <form method="post" action="/login" class="panel">
+    <label for="password">Passwort</label>
+    <input id="password" name="password" type="password" required autofocus autocomplete="current-password">
+    <div class="actions"><button class="primary">Anmelden</button></div>
+  </form>
+  {% else %}
+  <div class="panel">
+    <p>Es ist noch kein Passwort gesetzt. Lege es auf dem Rechner fest, auf dem diese Seite läuft, und lade sie dann neu:</p>
+    <p><code>docker compose exec admin python admin.py password</code></p>
+  </div>
+  {% endif %}
+</main>
+</body>
+</html>

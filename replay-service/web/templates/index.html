@@ -5,7 +5,8 @@
 <p class="lead">Lade ein Replay aus Return to the Roots hoch. Die Partie wird nachgespielt, danach bekommst du einen
 Report zu Wirtschaft, Militär und Spielstil aller Spieler.</p>
 
-{% if not online %}<p class="panel note">Die Auswertung pausiert gerade. Du kannst trotzdem hochladen: Dein Auftrag
+{% if closed %}<p class="panel note">Zurzeit werden keine Uploads angenommen. Fertige Reports bleiben erreichbar.</p>
+{% elif not online %}<p class="panel note">Die Auswertung pausiert gerade. Du kannst trotzdem hochladen: Dein Auftrag
 wartet und startet von selbst, sobald es weitergeht.</p>{% endif %}
 <form id="form" class="panel" data-max-files="{{ max_files }}" data-max-mb="{{ max_mb }}">
   <label id="drop" for="file">
@@ -27,7 +28,8 @@ wartet und startet von selbst, sobald es weitergeht.</p>{% endif %}
 
 <section>
   <h2>Was mit deinen Dateien passiert</h2>
-  <p>Die Replays werden nach der Auswertung gelöscht, die Reports nach {{ keep_days }} Tagen. Ein Report ist nur über
+  <p>Die Replays werden nach der Auswertung gelöscht, die Reports nach {{ keep_days }} Tagen. Klappt eine Auswertung nicht,
+  bleiben die Replays noch höchstens {{ keep_failed_days }} Tage, damit sie nach einer Korrektur wiederholt werden kann. Ein Report ist nur über
   seinen Link erreichbar. Er enthält Spielernamen und den Chat der Partie, gib ihn also mit Bedacht weiter.</p>
 </section>
 <section>

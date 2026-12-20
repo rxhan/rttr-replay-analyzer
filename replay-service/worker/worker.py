@@ -52,6 +52,7 @@ class Unreachable(Exception):
 
 class Rejected(Unreachable):
     """The server does not accept this request, trying again would not help."""
+    detail = ""
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -60,14 +61,14 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Server:
-    def __init__(self, url, token, allow_http=False):
+    def __init__(self, url, token, allow_http=False, area="worker"):
         u = urllib.parse.urlsplit(url)
         if u.scheme not in ("http", "https") or not u.hostname:
             sys.exit("SERVER_URL ist keine gültige Adresse.")
         # Without a dot: container on the same machine
         if u.scheme == "http" and "." in u.hostname and u.hostname != "127.0.0.1" and not allow_http:
             sys.exit("SERVER_URL muss mit https:// beginnen, sonst ist das Token unterwegs lesbar.")
-        self.url, self.token = url.rstrip("/"), token
+        self.url, self.token, self.area = url.rstrip("/"), token, area
         self.held = set()  # jobs of all slots
         self.opener = urllib.request.build_opener(NoRedirect)
 
@@ -80,7 +81,7 @@ class Server:
             headers["Content-Type"] = "application/gzip"
         elif data is not None:
             data, headers["Content-Type"] = json.dumps(data).encode(), "application/json"
-        req = urllib.request.Request(self.url + "/api/worker/" + path, data, headers, method=method)
+        req = urllib.request.Request(f"{self.url}/api/{self.area}/{path}", data, headers, method=method)
         try:
             with self.opener.open(req, timeout=60) as resp:
                 if sink is None:
@@ -100,7 +101,13 @@ class Server:
                 raise Gone from None
             hint = ", Token ungültig oder entfernt" if e.code == 401 else ""
             permanent = 400 <= e.code < 500 and e.code not in (401, 408, 429)
-            raise (Rejected if permanent else Unreachable)(f"HTTP {e.code}{hint}") from None
+            error = (Rejected if permanent else Unreachable)(f"HTTP {e.code}{hint}")
+            if permanent:
+                try:
+                    error.detail = str(json.loads(e.read(4096))["error"])[:300]
+                except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
+                    pass
+            raise error from None
         except (OSError, http.client.HTTPException, ValueError) as e:
             if isinstance(e, ValueError) and sink is not None:
                 raise

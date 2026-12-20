@@ -36,6 +36,17 @@ def cleanup(db):
                 pass  # deleted by someone else in the meantime
 
 
+def drop_failed_replays(db):
+    left = store.KEEP_FAILED_MB * 1024 * 1024
+    for job in db.execute("SELECT id, finished FROM jobs WHERE status='failed' ORDER BY finished DESC").fetchall():
+        base = store.upload_dir(job["id"])
+        if not os.path.isdir(base):
+            continue
+        left -= sum(os.path.getsize(os.path.join(d, f)) for d, _, names in os.walk(base) for f in names)
+        if left < 0 or (job["finished"] or 0) < store.now() - store.KEEP_FAILED_DAYS * 86400:
+            shutil.rmtree(base, ignore_errors=True)
+
+
 def main():
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     store.init()
@@ -44,6 +55,7 @@ def main():
         try:
             with store.connect() as db:
                 store.expire_leases(db)
+                drop_failed_replays(db)
                 if time.monotonic() >= next_cleanup:
                     next_cleanup = time.monotonic() + 900
                     cleanup(db)

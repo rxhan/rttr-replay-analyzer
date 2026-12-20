@@ -4,5 +4,7 @@ services:
     ports: !override ["${LOAD_BIND:-127.0.0.1:8456}:8080"]
   builder:
     profiles: !override [off]
+  admin:
+    profiles: !override [off]
 volumes:
   engines: {external: true, name: rttr-replays_engines}

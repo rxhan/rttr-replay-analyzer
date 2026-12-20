@@ -1,11 +1,13 @@
-"""Runs web app, worker and two sandboxes locally without Docker (no isolation, only for development).
+"""Runs web app, worker, admin pages and two sandboxes locally without Docker (no isolation, only for development).
 
 python dev.py [--port 8090] [--data DIR]      needs Flask; engines are looked up in <data>/engines/<rev8>/
+The admin pages are on the next port, password: dev-password
 
 On Windows the engine directory of the existing build is linked automatically (RTTR_BUILD, revision WINDOWS_REV).
 """
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -45,8 +47,19 @@ def main():
     with store.connect() as db:
         db.execute("DELETE FROM workers WHERE name='dev'")
         token = store.add_worker(db, "dev")
+        store.set_setting(db, "admin_hash", store.digest(token))
+    from werkzeug.security import generate_password_hash
+    requests, admin_data, site = os.path.join(data, "requests"), os.path.join(data, "admin"), f"http://127.0.0.1:{args.port}"
+    for d in (requests, admin_data):
+        os.makedirs(d, exist_ok=True)
+    with open(os.path.join(admin_data, "password"), "w", encoding="utf-8") as f:
+        f.write(generate_password_hash("dev-password"))
+    shutil.copy(os.path.join(HERE, "web", "static", "style.css"), os.path.join(HERE, "worker", "static"))
+    env.update(SERVER_URL=site, REQUESTS_DIR=requests, ADMIN_DATA=admin_data, BUILD_LOGS=os.path.join(data, "logs"))
     procs = [run("-m", "flask", "--app", "app", "run", "--port", args.port), run("janitor.py"),
-             run(os.path.join(HERE, "worker", "worker.py"), SERVER_URL=f"http://127.0.0.1:{args.port}", WORKER_TOKEN=token)]
+             run(os.path.join(HERE, "worker", "worker.py"), WORKER_TOKEN=token),
+             run("-m", "flask", "--app", "admin", "run", "--port", str(int(args.port) + 1), ADMIN_TOKEN=token,
+                 PYTHONPATH=os.path.join(HERE, "worker"))]
     procs += [run(os.path.join(HERE, "sandbox", "runner.py"), "--loop", SPOOL_DIR=s) for s in spools]
     try:
         while all(p.poll() is None for p in procs):

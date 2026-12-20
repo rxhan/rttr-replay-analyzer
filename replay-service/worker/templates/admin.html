@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verwaltung – RTTR Replay-Analyse</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+<link rel="stylesheet" href="/static/admin.css">
+<script src="/static/admin.js" defer></script>
+</head>
+<body data-site="{{ site }}">
+<header>
+  <a href="/">Verwaltung der Replay-Analyse</a>
+  <form method="post" action="/logout"><button>Abmelden</button></form>
+</header>
+<main>
+  <p id="lost" class="panel error" role="alert" hidden></p>
+  <p id="offline" class="panel error" role="alert" hidden></p>
+  <p id="notice" class="panel" role="status" hidden></p>
+  <p id="error" class="panel error" role="alert" hidden></p>
+
+  <div id="remote">
+    <h1>Warteschlange</h1>
+    <p id="summary" class="dim">Wird geladen …</p>
+    <div class="actions">
+      <button id="paused" type="button" data-setting disabled>Auswertung pausieren</button>
+      <button id="uploads_closed" type="button" data-setting disabled>Uploads sperren</button>
+    </div>
+    <div class="table"><table>
+      <thead><tr><th>Replays</th><th>Status</th><th>Seit</th><th><span class="sr">Aktionen</span></th></tr></thead>
+      <tbody id="jobs"></tbody>
+    </table></div>
+
+    <h2>Abgeschlossen</h2>
+    <p id="keep" class="note"></p>
+    <div class="table"><table>
+      <thead><tr><th>Replays</th><th>Ergebnis</th><th>Beendet</th><th><span class="sr">Aktionen</span></th></tr></thead>
+      <tbody id="finished"></tbody>
+    </table></div>
+
+    <h2>Worker</h2>
+    <div class="table"><table>
+      <thead><tr><th>Name</th><th>Verbindung</th><th>RTTR-Versionen</th><th><span class="sr">Aktionen</span></th></tr></thead>
+      <tbody id="workers"></tbody>
+    </table></div>
+    <form id="add-worker" class="actions">
+      <label for="worker-name">Neuer Worker</label>
+      <input id="worker-name" required maxlength="40" pattern="[A-Za-z0-9_.\-]+" title="Buchstaben, Ziffern, Punkt, Binde- und Unterstrich" autocomplete="off">
+      <button>Token erzeugen</button>
+    </form>
+    <div id="token" class="panel" hidden>
+      <p>Token für <strong id="token-name"></strong>. Es wird nur jetzt angezeigt. Trage die Zeile auf dem Rechner des
+      Workers in <code>.env</code> ein und starte dort <code>docker compose up -d</code>.</p>
+      <p><code id="token-value"></code></p>
+      <button id="token-done" type="button">Habe ich eingetragen</button>
+    </div>
+  </div>
+
+  <h2>RTTR-Versionen auf diesem Rechner</h2>
+  <p id="local-disk" class="note"></p>
+  <div class="table"><table>
+    <thead><tr><th>Revision</th><th>Stand</th><th>Zustand</th><th><span class="sr">Aktionen</span></th></tr></thead>
+    <tbody id="builds"></tbody>
+  </table></div>
+  <form id="add-build" class="actions">
+    <label for="revision">Version vorab bauen</label>
+    <input id="revision" required minlength="8" maxlength="40" pattern="[0-9a-fA-F]+" title="Revision aus mindestens 8 Zeichen 0-9 und a-f" placeholder="z. B. ef9709b6" autocomplete="off">
+    <button>Bauen</button>
+  </form>
+</main>
+<dialog id="log" aria-labelledby="log-title">
+  <h2 id="log-title"></h2>
+  <pre id="log-text" tabindex="0"></pre>
+  <button id="log-close" type="button">Schließen</button>
+</dialog>
+</body>
+</html>

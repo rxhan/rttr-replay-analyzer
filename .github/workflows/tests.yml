@@ -25,9 +25,14 @@ jobs:
       - name: Compose files
         run: |
           COMPOSE_PROFILES=public docker compose config -q
-          COMPOSE_PROFILES=worker docker compose config -q
+          COMPOSE_PROFILES=worker,admin docker compose config -q
           COMPOSE_PROFILES=public,worker DOMAIN=example.org ACME_EMAIL=test@example.org docker compose -f compose.yml -f compose.https.yml config -q
           COMPOSE_PROFILES=public docker compose -f compose.yml -f compose.behind-proxy.yml config -q
+      - name: Worker image with the admin pages
+        run: |
+          docker build -t worker --build-context site=web/static worker
+          docker run --rm --read-only --tmpfs /tmp --tmpfs /admin:mode=1777 worker python -c "import admin; assert admin.app.test_client().get('/static/style.css').status_code == 200"
+          docker run --rm worker test -s static/style.css
       - name: Proxy configuration
         run: |
           docker build -t proxy proxy

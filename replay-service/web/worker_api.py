@@ -94,6 +94,8 @@ def claim():
     # After an interruption the worker's own running jobs may be waiting here: they are not for its other sandboxes
     held = set(texts(body().get("held"), 100))
     with store.connect() as db:
+        if store.setting(db, "paused") == "1":
+            return jsonify(job=None)
         store.expire_leases(db)
         able = set(json.loads(g.worker["engines"]))
         db.execute("BEGIN IMMEDIATE")

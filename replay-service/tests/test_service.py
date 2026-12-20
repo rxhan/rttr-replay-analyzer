@@ -13,10 +13,14 @@ TMP = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 os.environ.update(DATA_DIR=os.path.join(TMP.name, "data"), ENGINES_DIR=os.path.join(TMP.name, "engines"),
                   SPOOL_DIRS=os.path.join(TMP.name, "spool"),
                   REQUESTS_DIR=os.path.join(TMP.name, "requests"), SETTLE_SECONDS="0", POLL_SECONDS="0",
-                  HEARTBEAT_SECONDS="0", JOBS_PER_HOUR="5", MAX_FILES="3", MIN_FREE_MB="0")
+                  HEARTBEAT_SECONDS="0", ADMIN_DATA=os.path.join(TMP.name, "admin"),
+                  BUILD_LOGS=os.path.join(TMP.name, "logs"), JOBS_PER_HOUR="5", MAX_FILES="3", MIN_FREE_MB="0")
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", d) for d in ("web", "worker")]
+os.makedirs(os.environ["ADMIN_DATA"])
+from werkzeug.security import generate_password_hash  # noqa: E402
 from werkzeug.serving import WSGIRequestHandler, make_server  # noqa: E402
 
+import admin  # noqa: E402
 import app as web  # noqa: E402
 import janitor  # noqa: E402
 import store  # noqa: E402
@@ -48,6 +52,7 @@ class ServiceTest(unittest.TestCase):
         with store.connect() as db:
             db.execute("DELETE FROM jobs")
             db.execute("DELETE FROM workers")
+            db.execute("DELETE FROM settings")
             self.server = worker.Server(URL, store.add_worker(db, "a"))
         worker.sync(self.server)
         self.slot = worker.Slot(self.server, SPOOL)
@@ -283,6 +288,109 @@ class ServiceTest(unittest.TestCase):
             self.assertIsNotNone(self.slot.error)
             self.assertFalse(os.path.exists(os.path.join(SPOOL, "in")))
             self.slot.drop()
+
+    def admin_client(self):
+        with store.connect() as db:
+            store.set_setting(db, "admin_hash", store.digest("boss"))
+        os.environ.update(SERVER_URL=URL, ADMIN_TOKEN="boss")
+        admin.write_private(admin.PASSWORD, generate_password_hash("test-password"))
+        admin.fails.clear()
+        c = admin.app.test_client()
+        self.assertEqual(c.post("/login", data={"password": "test-password"}).status_code, 303)
+        return c
+
+    def do(self, c, action, target="", **kw):
+        return c.post("/api/do", json={"action": action, "target": target, **kw})
+
+    def test_admin_queue(self):
+        c = self.admin_client()
+        a, b, d = (self.upload((f"{n}.rpl", rpl(tail=n.encode())), ip=f"1.1.1.{i}").json["id"] for i, n in enumerate("abd"))
+        self.assertEqual(self.do(c, "front", d).status_code, 200)
+        self.assertEqual([j["id"] for j in c.get("/api/state").json["server"]["jobs"]], [d, a, b])
+        self.tick()
+        self.assertEqual(self.status(d)["status"], "running")
+        self.assertEqual(self.do(c, "cancel", d).status_code, 200)
+        self.assertEqual(self.status(d)["error"], "Vom Betreiber abgebrochen.")
+        self.tick()
+        self.assertIsNone(self.slot.job)  # the sandbox is stopped, too
+        self.assertEqual(self.do(c, "cancel", d).status_code, 409)
+        self.assertTrue(c.get("/api/state").json["server"]["finished"][0]["retry"])
+        self.assertEqual(self.do(c, "retry", d).status_code, 200)
+        self.tick()
+        self.answer([{"file": "0.html"}], _0=b"second try")
+        self.tick()
+        self.assertEqual((self.status(d)["status"], self.status(d)["error"]), ("done", None))
+        self.assertEqual(self.do(c, "retry", d).status_code, 409)
+        self.assertEqual(self.do(c, "delete", d).status_code, 200)
+        self.assertEqual(self.c.get("/j/" + d).status_code, 404)
+        self.assertIn("nicht mehr", self.do(c, "delete", d).json["error"])
+
+    def test_admin_switches(self):
+        c = self.admin_client()
+        job = self.upload(("a.rpl", rpl())).json["id"]
+        self.do(c, "paused", value=True)
+        self.tick()
+        self.assertEqual((self.status(job)["status"], self.status(job)["online"]), ("queued", False))
+        self.do(c, "uploads_closed", value=True)
+        self.assertEqual(self.upload(("b.rpl", rpl())).status_code, 503)
+        self.assertIn("keine Uploads", self.c.get("/").text)
+        self.do(c, "paused", value=False)
+        self.do(c, "uploads_closed", value=False)
+        self.tick()
+        self.assertEqual(self.status(job)["status"], "running")
+        self.assertEqual(self.upload(("b.rpl", rpl())).status_code, 201)
+
+    def test_admin_workers_and_builds(self):
+        c = self.admin_client()
+        token = self.do(c, "add_worker", "neu").json["token"]
+        worker.Server(URL, token).call("POST", "sync", {})
+        self.assertEqual(self.do(c, "add_worker", "neu").status_code, 409)
+        self.assertEqual(self.do(c, "add_worker", "a b").status_code, 409)
+        self.assertEqual(self.do(c, "remove_worker", "neu").status_code, 200)
+        with self.assertRaises(worker.Unreachable):
+            worker.Server(URL, token).call("POST", "sync", {})
+        put(os.path.join(ENGINES, "dddddddd.failed"), b"kaputt")
+        put(os.path.join(admin.LOGS, "dddddddd-1.log"), b"error: x")
+        rows = {b["revision"]: b for b in c.get("/api/state").json["builds"]}
+        self.assertEqual((rows["dddddddd"]["state"], rows["aaaaaaaa"]["state"]), ("failed", "ready"))
+        self.assertEqual(c.get("/api/log/dddddddd").json["text"], "error: x")
+        self.assertEqual(self.do(c, "build", "DDDDDDDD1234").status_code, 200)
+        self.assertTrue(os.path.exists(os.path.join(worker.REQUESTS, "dddddddd")))
+        self.assertFalse(os.path.exists(os.path.join(ENGINES, "dddddddd.failed")))
+        self.assertEqual([self.do(c, "build", r).status_code for r in ("../../etc", "aaaaaaaa", "x")], [400, 409, 400])
+        os.remove(os.path.join(worker.REQUESTS, "dddddddd"))
+
+    def test_admin_access(self):
+        c = self.admin_client()
+        for head in ({}, {"Authorization": "Bearer "}, {"Authorization": "Bearer wrong"},
+                     {"Authorization": "Bearer " + self.server.token}):  # a worker is no admin
+            self.assertEqual(self.c.get("/api/admin/state", headers=head).status_code, 401)
+        new = admin.app.test_client()
+        self.assertEqual(new.get("/").status_code, 302)
+        self.assertEqual((new.get("/api/state").status_code, self.do(new, "paused", value=True).status_code), (401, 401))
+        self.assertEqual(new.get("/login", environ_base={"REMOTE_ADDR": "8.8.8.8"}).status_code, 403)
+        for head in ({"Sec-Fetch-Site": "cross-site"}, {"Origin": "http://evil.example"}):
+            self.assertEqual(c.post("/api/do", json={"action": "paused", "value": True}, headers=head).status_code, 403)
+        self.assertEqual([new.post("/login", data={"password": "x"}).status_code for _ in range(6)], [401] * 5 + [429])
+        self.assertEqual(new.post("/login", data={"password": "test-password"}).status_code, 429)
+        admin.write_private(admin.PASSWORD, generate_password_hash("another-password"))
+        self.assertEqual(c.get("/api/state").status_code, 401)  # old sessions end
+        with store.connect() as db:
+            db.execute("DELETE FROM settings")  # no token configured: nobody gets in
+        self.assertEqual(self.c.get("/api/admin/state", headers={"Authorization": "Bearer "}).status_code, 401)
+
+    def test_failed_replays_are_kept_for_a_while(self):
+        ids = [self.upload(("a.rpl", rpl(tail=bytes([i]) * 1000))).json["id"] for i in range(3)]
+        with store.connect() as db:
+            for i, job in enumerate(ids):
+                store.finish(db, job, "failed", "x")
+                db.execute("UPDATE jobs SET finished=finished-? WHERE id=?", ((2 - i) * 2 * 86400, job))
+            janitor.drop_failed_replays(db)
+            self.assertEqual([os.path.isdir(store.upload_dir(j)) for j in ids], [False, True, True])
+            limit, store.KEEP_FAILED_MB = store.KEEP_FAILED_MB, 1500 / 1048576
+            janitor.drop_failed_replays(db)
+            store.KEEP_FAILED_MB = limit
+        self.assertEqual([os.path.isdir(store.upload_dir(j)) for j in ids], [False, False, True])
 
     def test_cleanup(self):
         job = self.upload(("a.rpl", rpl())).json["id"]

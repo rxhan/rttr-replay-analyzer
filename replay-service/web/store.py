@@ -1,4 +1,4 @@
-"""Job database and file layout shared by web app, worker API, janitor and workers.py."""
+"""Job database and file layout shared by web app, APIs, janitor and workers.py."""
 from __future__ import annotations
 
 import hashlib
@@ -15,6 +15,9 @@ DATA = os.environ.get("DATA_DIR", "/data")
 KEEP_DAYS = int(os.environ.get("KEEP_DAYS", 30))
 LEASE = int(os.environ.get("LEASE_SECONDS", 120))  # a worker that is silent for so long loses its job
 MAX_ATTEMPTS = 3
+# The replays of failed jobs are kept for a while, so that the operator can run them again
+KEEP_FAILED_DAYS = int(os.environ.get("KEEP_FAILED_DAYS", 3))
+KEEP_FAILED_MB = int(os.environ.get("KEEP_FAILED_MB", 500))  # all together, the oldest go first
 
 # queued -> running -> done | failed; waiting_engine -> queued once the RTTR version has been built
 ACTIVE = ("queued", "waiting_engine", "running")
@@ -33,7 +36,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     error TEXT,
     reports TEXT NOT NULL DEFAULT '[]',
     worker INTEGER, lease TEXT, lease_until REAL,   -- who works on it, see worker_api.py
-    attempts INTEGER NOT NULL DEFAULT 0
+    attempts INTEGER NOT NULL DEFAULT 0,
+    priority INTEGER NOT NULL DEFAULT 0    -- set by the operator, higher goes first
 );
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, seq);
 CREATE INDEX IF NOT EXISTS jobs_ip ON jobs(ip_hash, created);
@@ -47,6 +51,7 @@ CREATE TABLE IF NOT EXISTS workers (
     engines TEXT NOT NULL DEFAULT '{}',   -- JSON {rev8: date}, RTTR versions it can simulate
     failed TEXT NOT NULL DEFAULT '{}'     -- JSON {rev8: reason}, versions it cannot build
 );
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 
@@ -63,9 +68,10 @@ def init():
     with connect() as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
-        db.execute("BEGIN IMMEDIATE")  # databases from before the worker API
+        db.execute("BEGIN IMMEDIATE")  # older databases
         have = {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}
-        for col in ("worker INTEGER", "lease TEXT", "lease_until REAL", "attempts INTEGER NOT NULL DEFAULT 0"):
+        for col in ("worker INTEGER", "lease TEXT", "lease_until REAL", "attempts INTEGER NOT NULL DEFAULT 0",
+                    "priority INTEGER NOT NULL DEFAULT 0"):
             if col.split()[0] not in have:
                 db.execute(f"ALTER TABLE jobs ADD COLUMN {col}")
         db.execute("COMMIT")
@@ -95,9 +101,9 @@ def queue(db):
     for job in rows:
         if job["status"] == "queued":
             who = job["ip_hash"] or job["id"]
-            order.append((used.get(who, 0), job["seq"], job))
+            order.append((-job["priority"], used.get(who, 0), job["seq"], job))
             used[who] = used.get(who, 0) + 1
-    return [job for _, _, job in sorted(order, key=lambda o: o[:2])]
+    return [o[3] for o in sorted(order, key=lambda o: o[:3])]
 
 
 def update(db, job_id, **fields):
@@ -121,9 +127,27 @@ def add_worker(db, name):
     return token
 
 
+def remove_worker(db, name):
+    row = db.execute("SELECT id FROM workers WHERE name=?", (name,)).fetchone()
+    if row is None:
+        return False
+    db.execute("DELETE FROM workers WHERE id=?", (row["id"],))
+    db.execute("UPDATE jobs SET lease=NULL, lease_until=0 WHERE status='running' AND worker=?", (row["id"],))
+    return True
+
+
+def setting(db, key):
+    row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else ""
+
+
+def set_setting(db, key, value):
+    db.execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, value))
+
+
 def online(db):
     """Is there a worker that takes jobs?"""
-    return bool(db.execute("SELECT 1 FROM workers WHERE last_seen>? LIMIT 1", (now() - LEASE,)).fetchone())
+    return setting(db, "paused") != "1" and bool(db.execute("SELECT 1 FROM workers WHERE last_seen>? LIMIT 1", (now() - LEASE,)).fetchone())
 
 
 def engines(db):
@@ -146,7 +170,8 @@ def engine_state(known, rev):
 def finish(db, job_id, status, error=None, reports=()):
     update(db, job_id, status=status, finished=now(), error=error, pct=100, step=None, lease_until=None,
            reports=json.dumps(list(reports), ensure_ascii=False))
-    shutil.rmtree(upload_dir(job_id), ignore_errors=True)  # the replays are not needed any more
+    if status == "done":  # the replays are not needed any more; for failed jobs see janitor.py
+        shutil.rmtree(upload_dir(job_id), ignore_errors=True)
     print(f"job {job_id[:6]}: {status}{' - ' + error if error else ''}", flush=True)
 
 
