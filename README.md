@@ -14,8 +14,13 @@ Wertet Replays von [Return to the Roots](https://www.rttr.info/) aus, der Neuauf
 
 ```bash
 cd replay-service
-docker compose up -d --build     # danach http://127.0.0.1:8080
+cp .env.example .env
+docker compose up -d --build
+docker compose exec web python workers.py add lokal     # Ausgabe in .env eintragen
+docker compose up -d                                    # danach http://127.0.0.1:8080
 ```
+
+Webseite und Auswertung können auch auf zwei Rechnern laufen: ein kleiner Server im Internet und ein starker Rechner zu Hause, der sich die Aufträge abholt, siehe [Webseite und Auswertung getrennt](replay-service/README.md#webseite-und-auswertung-getrennt).
 
 Beim ersten Upload je RTTR-Version wird diese gebaut, das dauert einige Minuten.
 

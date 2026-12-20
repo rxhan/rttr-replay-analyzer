@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds requested engines one after the other. The dispatcher leaves an empty file named after the revision in
+# Builds requested engines one after the other. The worker leaves an empty file named after the revision in
 # /requests. Nothing but that name is taken from there.
 set -uo pipefail
 

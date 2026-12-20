@@ -5,6 +5,8 @@
 <p class="lead">Lade ein Replay aus Return to the Roots hoch. Die Partie wird nachgespielt, danach bekommst du einen
 Report zu Wirtschaft, Militär und Spielstil aller Spieler.</p>
 
+{% if not online %}<p class="panel note">Die Auswertung pausiert gerade. Du kannst trotzdem hochladen: Dein Auftrag
+wartet und startet von selbst, sobald es weitergeht.</p>{% endif %}
 <form id="form" class="panel" data-max-files="{{ max_files }}" data-max-mb="{{ max_mb }}">
   <label id="drop" for="file">
     <strong>Replays auswählen</strong>

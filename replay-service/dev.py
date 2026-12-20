@@ -1,4 +1,4 @@
-"""Runs web app, dispatcher and two sandboxes locally without Docker (no isolation, only for development).
+"""Runs web app, worker and two sandboxes locally without Docker (no isolation, only for development).
 
 python dev.py [--port 8090] [--data DIR]      needs Flask; engines are looked up in <data>/engines/<rev8>/
 
@@ -38,7 +38,15 @@ def main():
         env["PATH"] = r"C:\msys64\ucrt64\bin;" + env["PATH"]
     run = lambda *cmd, **extra: subprocess.Popen([sys.executable, *cmd], cwd=os.path.join(HERE, "web"),  # noqa: E731
                                                  env={**env, **extra})
-    procs = [run("-m", "flask", "--app", "app", "run", "--port", args.port), run("dispatcher.py")]
+    os.environ["DATA_DIR"] = data
+    sys.path.insert(0, os.path.join(HERE, "web"))
+    import store
+    store.init()
+    with store.connect() as db:
+        db.execute("DELETE FROM workers WHERE name='dev'")
+        token = store.add_worker(db, "dev")
+    procs = [run("-m", "flask", "--app", "app", "run", "--port", args.port), run("janitor.py"),
+             run(os.path.join(HERE, "worker", "worker.py"), SERVER_URL=f"http://127.0.0.1:{args.port}", WORKER_TOKEN=token)]
     procs += [run(os.path.join(HERE, "sandbox", "runner.py"), "--loop", SPOOL_DIR=s) for s in spools]
     try:
         while all(p.poll() is None for p in procs):

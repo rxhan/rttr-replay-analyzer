@@ -27,17 +27,21 @@ function reportCard(r) {
 
 function render(j) {
   const bar = $('bar'), running = j.status === 'running';
-  const head = {
+  let head = {
     queued: j.ahead ? `In der Warteschlange, ${j.ahead} ${j.ahead === 1 ? 'Auftrag' : 'Aufträge'} vor dir` : 'Du bist als Nächstes dran',
     waiting_engine: 'Deine RTTR-Version wird eingerichtet',
     running: 'Wird ausgewertet', done: 'Fertig', failed: 'Die Auswertung hat nicht geklappt',
   }[j.status];
-  const detail = {
+  let detail = {
     queued: 'Du kannst die Seite offen lassen oder später über denselben Link wiederkommen.',
     waiting_engine: `Version ${j.revisions.join(', ')} kommt zum ersten Mal vor. Das Einrichten dauert meist 10 bis 20 Minuten, danach startet die Auswertung von selbst. Du kannst später über denselben Link wiederkommen.`,
     running: `${j.step || ''} (${j.pct} %)`,
     done: `Verfügbar bis ${date(j.expires)}.`, failed: j.error || '',
   }[j.status];
+  if (!j.online && (j.status === 'queued' || j.status === 'waiting_engine')) {
+    head = 'Die Auswertung pausiert, dein Auftrag wartet';
+    detail = 'Es geht von selbst weiter. Du kannst später über denselben Link wiederkommen.';
+  }
   if ($('status').textContent !== head) $('status').textContent = head;
   $('detail').textContent = detail;
   bar.hidden = !running; if (running) bar.value = j.pct;
@@ -59,7 +63,7 @@ async function poll() {
     const j = await r.json();
     fail();
     if (render(j)) return;
-    if (j.status === 'waiting_engine') wait = 30000;
+    if (j.status === 'waiting_engine' || (!j.online && j.status === 'queued')) wait = 30000;
     else if (j.status === 'queued' && j.ahead > 3) wait = 8000;
   } catch { fail('Keine Verbindung zum Server. Es wird weiter versucht.'); wait = 8000; }
   setTimeout(poll, wait);

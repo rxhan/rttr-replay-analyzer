@@ -2,45 +2,109 @@
 
 Webseite, auf der man Replays hochlädt und als Report zurückbekommt. Nutzt den Analyzer aus `../replay-analyzer`.
 
+Der Dienst besteht aus zwei Hälften, die auf einem oder auf zwei Rechnern laufen:
+
 ```
-Browser ── proxy ──┬── web ─────┐                      ┌── sandbox1 (kein Netz, eigener Spool)
-                   └── upload ──┼─ data (SQLite, Dateien)
-                       dispatcher ── spool1, spool2 ───┴── sandbox2
-                                requests ──► builder (Netz, aber keine Nutzerdaten)
-                                engines (nur lesen) ◄── builder
+public (klein, im Internet)                      worker (Rechenleistung, kein offener Port)
+
+Browser ─► proxy ─┬► web ────┐                ┌── worker ──┬─ spool1 ─ sandbox1 (kein Netz)
+                  └► upload ─┴─ data          │            ├─ spool2 ─ sandbox2 (kein Netz)
+                       ▲        (SQLite,      │            └─ requests ─► builder ─► engines
+                       │         Dateien)     │
+                       └──────── HTTPS ───────┘  fragt nach Aufträgen, bringt Reports zurück
 ```
+
+**public**
 
 - **proxy** (nginx): einziger Zugang von außen. Nimmt Uploads vollständig an, bevor die Anwendung sie sieht, begrenzt Verbindungen und Anfragen je Besucher (IPv4-Adresse oder IPv6-/64) und holt mit `DOMAIN` selbst HTTPS-Zertifikate.
-- **upload**: dasselbe Programm wie web, nur für das Hochladen, damit große Uploads die Seiten nicht ausbremsen.
-- **web**: Upload, Status, Reports. Prüft nur die ersten 17 Bytes eines Replays (Signatur, Format, RTTR-Revision).
-- **dispatcher**: gibt Aufträge an freie Sandboxen (der n-te Auftrag eines Besuchers innerhalb einer Stunde kommt nach dem (n-1)-ten aller anderen), sammelt Ergebnisse ein, löscht Abgelaufenes.
-- **sandbox**: liest und simuliert die Replays. Kein Netz, keine Datenbank, schreibgeschütztes System, begrenzter Speicher. Beendet sich nach jedem Auftrag und startet leer neu.
-- **builder**: baut `replay-stats` für jede RTTR-Revision, die zum ersten Mal hochgeladen wird, in das Volume `engines`. Nur Commits aus Branches und Tags des offiziellen Repositorys ab v0.9.5. Bekommt vom dispatcher nur die Revision, nie Replays.
+- **web**: Upload, Status, Reports, Warteschlange. Prüft nur die ersten 17 Bytes eines Replays (Signatur, Format, RTTR-Revision). Der n-te Auftrag eines Besuchers innerhalb einer Stunde kommt nach dem (n-1)-ten aller anderen.
+- **upload**: dasselbe Programm wie web, für Uploads und Worker, damit große Übertragungen die Seiten nicht ausbremsen.
+- **janitor**: gibt Aufträge verstummter Worker zurück in die Warteschlange, löscht Abgelaufenes.
 
-Mehrere Teile einer Partie werden automatisch erkannt und zusammengefügt; verschiedene Partien in einem Upload ergeben je einen Report. Replays werden nach der Auswertung gelöscht, Reports nach 30 Tagen. IP-Adressen werden nur als Pseudonym für das Upload-Limit gespeichert, höchstens etwa zwei Stunden oder bis der Auftrag fertig ist. Das Zugriffsprotokoll des proxy enthält nur gekürzte Adressen und keine Links zu Reports.
+**worker**
+
+- **worker**: holt Aufträge ab, verteilt sie auf die Sandboxen und liefert die Reports ab.
+- **sandbox**: liest und simuliert die Replays. Kein Netz, keine Datenbank, kein Token, schreibgeschütztes System, begrenzter Speicher. Beendet sich nach jedem Auftrag und startet leer neu.
+- **builder**: baut `replay-stats` für jede RTTR-Revision, die zum ersten Mal hochgeladen wird, in das Volume `engines`. Nur Commits aus Branches und Tags des offiziellen Repositorys ab v0.9.5. Bekommt vom worker nur die Revision, nie Replays.
+
+Mehrere Teile einer Partie werden automatisch erkannt und zusammengefügt; verschiedene Partien in einem Upload ergeben je einen Report. Replays werden nach der Auswertung auf beiden Seiten gelöscht, Reports nach 30 Tagen. IP-Adressen werden nur als Pseudonym für das Upload-Limit gespeichert, höchstens etwa zwei Stunden oder bis der Auftrag fertig ist. Das Zugriffsprotokoll des proxy enthält nur gekürzte Adressen und keine Links zu Reports. Der worker erfährt keine IP-Adressen.
 
 ## Einrichten (Debian 13)
 
 Docker mit Compose v2 und Buildx wird gebraucht. Beide Ordner, `replay-service` und `replay-analyzer`, müssen nebeneinander liegen.
 
+### Alles auf einem Rechner
+
 ```bash
 cd replay-service
-cp .env.example .env                                     # bei Bedarf anpassen
+cp .env.example .env
 docker compose up -d --build
+docker compose exec web python workers.py add lokal      # gibt WORKER_TOKEN=... aus, in .env eintragen
+docker compose up -d
 ```
 
-Die Seite läuft dann auf `http://127.0.0.1:8080` (Adresse über `BIND` in `.env`). 
+Die Seite läuft dann auf `http://127.0.0.1:8080` (Adresse über `BIND` in `.env`).
+
+### Webseite und Auswertung getrennt
+
+Auf dem öffentlichen Server reichen 1 Kern, 1 GB RAM und etwa 10 GB Platz. In `.env` steht dort `COMPOSE_PROFILES=public`, dazu die Angaben aus „Öffentlicher Betrieb“.
+
+```bash
+docker compose up -d --build
+docker compose exec web python workers.py add zuhause    # Token, wird nur einmal angezeigt
+```
+
+Auf dem Rechner mit der Rechenleistung steht in `.env`:
+
+```bash
+COMPOSE_PROFILES=worker
+SERVER_URL=https://replays.example.org
+WORKER_TOKEN=rttr_...
+```
+
+Dann `docker compose up -d --build`, und `docker compose logs worker` meldet `connected`. Der Rechner braucht keinen offenen Port und keine feste Adresse.
+
+- **Worker aus oder ohne Netz:** Uploads bleiben möglich, die Seite zeigt, dass der Auftrag wartet. Meldet sich ein Worker zwei Minuten nicht, darf ein anderer den Auftrag übernehmen. Kommt der erste vorher zurück, liefert er einfach ab. Nach drei abgebrochenen Versuchen gilt der Auftrag als fehlgeschlagen. Geplantes Stoppen gibt laufende Aufträge sofort zurück und zählt nicht als Versuch.
+- **Mehrere Worker:** je Rechner ein eigenes Token. Jeder bekommt nur Aufträge, deren RTTR-Version er schon hat, und baut fehlende selbst.
+- **Token verwalten:** `python workers.py list` und `python workers.py remove <name>` (gilt sofort). Auf dem Server liegt nur ein Hash.
+- **Vertrauen:** Wer den öffentlichen Server übernimmt, kann dem Worker nur Dateien und Revisionsnummern schicken. Dateien öffnet nur die Sandbox, gebaut werden nur offizielle Stände. Wer ein Worker-Token hat, kann wartende Replays lesen und falsche Reports abliefern, erreicht aber weder Datenbank noch fertige Reports.
+- Über `http://` verweigert der Worker die Arbeit, weil das Token sonst lesbar wäre. Für Tests im eigenen Netz: `ALLOW_HTTP=1`.
+
+Die Schnittstelle ist in [web/worker_api.py](web/worker_api.py) beschrieben.
 
 ## Öffentlicher Betrieb
 
-1. Eigene VM, getrennt von anderen Projekten und möglichst vom Heimnetz: Der builder führt den Build des RTTR-Repositorys aus und darf ins Netz.
+1. Eigener Server oder eigene VM, getrennt von anderen Projekten. Die Auswertung kann woanders laufen (siehe oben).
 2. Domain auf die VM zeigen lassen (A- und AAAA-Eintrag), Ports 80 und 443 freigeben.
 3. In `.env` setzen: `COMPOSE_FILE=compose.yml:compose.https.yml`, `DOMAIN`, `ACME_EMAIL`. Damit werden die Nutzungsbedingungen von Let's Encrypt akzeptiert. Dann `docker compose up -d --build`. Zertifikat und Verlängerung erledigt nginx.
-4. Impressum und Datenschutzerklärung ergänzen (fehlen noch).
+4. Impressum und Datenschutzerklärung ergänzen (fehlen noch). Läuft die Auswertung auf einem anderen Rechner, gehört das hinein.
 
-Regelmäßig: `docker compose build --pull && docker compose up -d` für Sicherheitsupdates der Basis-Images (laufende Auswertungen beginnen danach von vorn). Sichern muss man nur das Volume `data`; `engines` lässt sich neu bauen.
+### Hinter einem vorhandenen Reverse-Proxy
 
-HTTPS ist bisher nur auf gültige Konfiguration geprüft, nicht mit einer echten Domain.
+Laufen auf dem Server schon andere Seiten, übernimmt deren Reverse-Proxy HTTPS, und der eigene proxy bekommt keinen offenen Port. Beide teilen sich ein Docker-Netz:
+
+```bash
+docker network create --ipv6 web-edge
+```
+
+In `.env`: `COMPOSE_FILE=compose.yml:compose.behind-proxy.yml` und `FRONT_NETWORK=web-edge`, ohne `DOMAIN`. Der vorhandene Proxy kommt ebenfalls in das Netz `web-edge` und leitet weiter, hier für Caddy:
+
+```
+replays.example.org {
+    header Strict-Transport-Security "max-age=31536000"
+    reverse_proxy http://rttr-replays:8080
+}
+```
+
+Er muss die Adresse des Besuchers als letzte in `X-Forwarded-For` eintragen (Caddy macht das von selbst), sonst gelten die Limits für alle gemeinsam. In das Netz gehört nur, was vertrauenswürdig ist.
+
+Auf kleinen Servern mit `WEB_MEMORY=192m` und `PROXY_MEMORY=96m` begrenzen. Im Betrieb braucht die Webseite zusammen etwa 150 MB.
+
+### Pflege
+
+Regelmäßig: `docker compose build --pull && docker compose up -d` für Sicherheitsupdates der Basis-Images (auf beiden Rechnern; laufende Auswertungen beginnen danach von vorn). Sichern muss man nur das Volume `data`, es enthält auch die Worker; `engines` lässt sich neu bauen.
+
+Der Betrieb hinter Caddy ist mit echter Domain erprobt. Das eigene HTTPS über `DOMAIN` ist nur auf gültige Konfiguration geprüft.
 
 ## Lasttest
 
@@ -49,12 +113,13 @@ HTTPS ist bisher nur auf gültige Konfiguration geprüft, nicht mit einer echten
 ```bash
 L="docker compose -p rttr-load -f compose.yml -f tests/load.yml"
 $L up -d
+$L exec web python workers.py add last     # Token in .env eintragen, dann noch einmal: $L up -d
 docker run --rm --network rttr-load_edge --cap-add NET_ADMIN -v "$PWD/tests:/t:ro" -v "$PWD/../replays:/r:ro" \
     python:3.13-slim-trixie sh -c "apt-get update && apt-get install -y iproute2 && python /t/load.py /r --visitors 200 --uploads 24"
 $L down -v
 ```
 
-Stand 19.12.2026 auf 3 Kernen:
+Stand 19.12.2026 auf 3 Kernen, alles auf einem Rechner, noch ohne Worker-Schnittstelle:
 
 | Lage | Antwortzeit der Seiten |
 |---|---|
@@ -62,7 +127,7 @@ Stand 19.12.2026 auf 3 Kernen:
 | 3000 absichtlich langsame Verbindungen von 50 Adressen | max 12 ms |
 | 24 gleichzeitige Uploads mit je 60 MB | max 2,1 s |
 
-Der Engpass ist die Simulation: 8 lange Partien brauchen zusammen 5 Minuten. Mehr Durchsatz gibt es durch mehr Kerne und weitere Sandboxen (Dienst `sandbox3` mit eigenem Spool, dazu `SPOOL_DIRS` und Volume beim dispatcher).
+Der Engpass ist die Simulation: 8 lange Partien brauchen zusammen 5 Minuten. Mehr Durchsatz gibt es durch mehr Kerne und weitere Sandboxen (Dienst `sandbox3` mit eigenem Spool, dazu `SPOOL_DIRS` und Volume beim worker) oder weitere Worker-Rechner.
 
 ## Abgleich
 
@@ -77,7 +142,7 @@ docker compose run --rm --no-deps -v "$PWD/tests:/tests:ro" -v "$PWD/../replays:
 
 ## RTTR-Versionen
 
-Ein Upload mit unbekannter Revision wartet (`waiting_engine`), der dispatcher legt die Revision in `requests` ab, der builder baut sie (auf 3 Kernen etwa 8 Minuten), danach startet der Auftrag von selbst. Höchstens `BUILDS_PER_DAY` Builds am Tag, bis zu drei Versuche je Version. Eine Version belegt etwa 35 MB.
+Ein Upload mit unbekannter Revision wartet (`waiting_engine`), der worker erfährt das beim nächsten Abgleich und legt die Revision in `requests` ab, der builder baut sie (auf 3 Kernen etwa 8 Minuten), danach startet der Auftrag von selbst. Höchstens `BUILDS_PER_DAY` Builds am Tag, bis zu drei Versuche je Version. Eine Version belegt etwa 35 MB.
 
 ```bash
 docker compose logs builder                                               # Verlauf

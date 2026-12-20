@@ -1,17 +1,20 @@
-"""Job database and file layout shared by the web app and the dispatcher."""
+"""Job database and file layout shared by web app, worker API, janitor and workers.py."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import secrets
 import shutil
 import sqlite3
 import time
 from contextlib import closing
 
 DATA = os.environ.get("DATA_DIR", "/data")
-ENGINES = os.environ.get("ENGINES_DIR", "/engines")
 KEEP_DAYS = int(os.environ.get("KEEP_DAYS", 30))
+LEASE = int(os.environ.get("LEASE_SECONDS", 120))  # a worker that is silent for so long loses its job
+MAX_ATTEMPTS = 3
 
 # queued -> running -> done | failed; waiting_engine -> queued once the RTTR version has been built
 ACTIVE = ("queued", "waiting_engine", "running")
@@ -28,12 +31,22 @@ CREATE TABLE IF NOT EXISTS jobs (
     revisions TEXT NOT NULL,    -- JSON [rev8, ...]
     step TEXT, pct INTEGER NOT NULL DEFAULT 0,
     error TEXT,
-    reports TEXT NOT NULL DEFAULT '[]'
+    reports TEXT NOT NULL DEFAULT '[]',
+    worker INTEGER, lease TEXT, lease_until REAL,   -- who works on it, see worker_api.py
+    attempts INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, seq);
 CREATE INDEX IF NOT EXISTS jobs_ip ON jobs(ip_hash, created);
 CREATE INDEX IF NOT EXISTS jobs_started ON jobs(started);
 CREATE TABLE IF NOT EXISTS secrets (day TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS workers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT UNIQUE NOT NULL,
+    token_hash TEXT UNIQUE NOT NULL,
+    created REAL NOT NULL, last_seen REAL,
+    engines TEXT NOT NULL DEFAULT '{}',   -- JSON {rev8: date}, RTTR versions it can simulate
+    failed TEXT NOT NULL DEFAULT '{}'     -- JSON {rev8: reason}, versions it cannot build
+);
 """
 
 
@@ -50,6 +63,12 @@ def init():
     with connect() as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
+        db.execute("BEGIN IMMEDIATE")  # databases from before the worker API
+        have = {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}
+        for col in ("worker INTEGER", "lease TEXT", "lease_until REAL", "attempts INTEGER NOT NULL DEFAULT 0"):
+            if col.split()[0] not in have:
+                db.execute(f"ALTER TABLE jobs ADD COLUMN {col}")
+        db.execute("COMMIT")
 
 
 def upload_dir(job_id):
@@ -91,34 +110,69 @@ def remove_files(job_id):
     shutil.rmtree(report_dir(job_id), ignore_errors=True)
 
 
-def engine_state(rev):
+def digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def add_worker(db, name):
+    """Returns the token. Only its hash is stored."""
+    token = "rttr_" + secrets.token_urlsafe(32)
+    db.execute("INSERT INTO workers (name, token_hash, created) VALUES (?,?,?)", (name, digest(token), now()))
+    return token
+
+
+def online(db):
+    """Is there a worker that takes jobs?"""
+    return bool(db.execute("SELECT 1 FROM workers WHERE last_seen>? LIMIT 1", (now() - LEASE,)).fetchone())
+
+
+def engines(db):
+    """({revision: date}, {revision: reason}) over all workers: what can be simulated, what could not be built."""
+    ready, failed = {}, {}
+    for w in db.execute("SELECT engines, failed FROM workers"):
+        ready.update(json.loads(w["engines"]))
+        failed.update(json.loads(w["failed"]))
+    return ready, {r: why for r, why in failed.items() if r not in ready}
+
+
+def engine_state(known, rev):
     """'ready', 'missing' or the reason why there will never be an engine for this revision."""
+    ready, failed = known
     if not re.fullmatch(r"[0-9a-f]{8}", rev):
         return "Das Replay stammt aus einer RTTR-Version ohne gültige Kennung."
-    if os.path.isfile(os.path.join(ENGINES, rev, "engine.json")):
-        return "ready"
-    try:
-        with open(os.path.join(ENGINES, rev + ".failed"), encoding="utf-8") as f:
-            return f.read(500).strip() or "Diese RTTR-Version kann nicht unterstützt werden."
-    except OSError:
-        return "missing"
+    return "ready" if rev in ready else failed.get(rev, "missing")
 
 
-def engines():
-    """Installed engines, newest RTTR version first."""
-    found = []
-    try:
-        names = os.listdir(ENGINES)
-    except OSError:
-        return []
-    for rev in names:
-        if re.fullmatch(r"[0-9a-f]{8}", rev):
-            try:
-                with open(os.path.join(ENGINES, rev, "engine.json"), encoding="utf-8") as f:
-                    found.append({"revision": rev, "date": str(json.load(f).get("commit_date", ""))[:10]})
-            except (OSError, ValueError):
-                pass
-    return sorted(found, key=lambda e: e["date"], reverse=True)
+def finish(db, job_id, status, error=None, reports=()):
+    update(db, job_id, status=status, finished=now(), error=error, pct=100, step=None, lease_until=None,
+           reports=json.dumps(list(reports), ensure_ascii=False))
+    shutil.rmtree(upload_dir(job_id), ignore_errors=True)  # the replays are not needed any more
+    print(f"job {job_id[:6]}: {status}{' - ' + error if error else ''}", flush=True)
+
+
+def check_engines(db):
+    """Release jobs whose RTTR version has been built in the meantime."""
+    known = engines(db)
+    for job in db.execute("SELECT id, revisions FROM jobs WHERE status='waiting_engine'").fetchall():
+        states = [engine_state(known, r) for r in json.loads(job["revisions"])]
+        bad = [s for s in states if s not in ("ready", "missing")]
+        if bad:
+            finish(db, job["id"], "failed", bad[0])
+        elif "missing" not in states:
+            db.execute("UPDATE jobs SET status='queued' WHERE id=? AND status='waiting_engine'", (job["id"],))
+
+
+def expire_leases(db):
+    """Jobs of workers that went silent go back to the queue. The lease stays valid until someone else takes the
+    job: a worker that was only cut off for a while can still deliver."""
+    for job in db.execute("SELECT id, attempts FROM jobs WHERE status='running' AND COALESCE(lease_until, 0)<?",
+                          (now(),)).fetchall():
+        if job["attempts"] >= MAX_ATTEMPTS:
+            finish(db, job["id"], "failed", "Die Auswertung ist mehrfach abgebrochen.")
+        else:
+            db.execute("UPDATE jobs SET status='queued', step=NULL, pct=0 WHERE id=? AND status='running' "
+                       "AND COALESCE(lease_until, 0)<?", (job["id"], now()))
+            print(f"job {job['id'][:6]}: worker silent, queued again", flush=True)
 
 
 def now():

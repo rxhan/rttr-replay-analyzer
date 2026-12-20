@@ -17,6 +17,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.wsgi import FileWrapper
 
 import store
+import worker_api
 
 MB = 1024 * 1024
 MAX_FILES = int(os.environ.get("MAX_FILES", 10))
@@ -34,6 +35,7 @@ app.config["MAX_FORM_PARTS"] = MAX_FILES + 5
 if os.environ.get("TRUST_PROXY") == "1":  # only behind our own reverse proxy
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 store.init()
+app.register_blueprint(worker_api.api)
 
 
 @app.after_request
@@ -78,7 +80,7 @@ def clean_name(raw, index):
     return (stem or f"replay-{index + 1}") + ".rpl"
 
 
-def read_revision(path, name):
+def read_revision(known, path, name):
     with open(path, "rb") as f:
         head = f.read(HEADER_LEN)
     if len(head) < HEADER_LEN or not head.startswith(SIGNATURE):
@@ -86,7 +88,7 @@ def read_revision(path, name):
     if head[7] not in FORMATS:
         abort(400, f"{name} hat das Replay-Format {head[7]}. Unterstützt werden Replays ab RTTR v0.9.5.")
     rev = head[9:17].decode("ascii", "replace")
-    state = store.engine_state(rev)
+    state = store.engine_state(known, rev)
     if state not in ("ready", "missing"):
         abort(400, f"{name}: {state}")
     return rev, state
@@ -94,8 +96,11 @@ def read_revision(path, name):
 
 @app.get("/")
 def index():
+    with store.connect() as db:
+        ready, online = store.engines(db)[0], store.online(db)
+    versions = sorted(({"revision": r, "date": d} for r, d in ready.items()), key=lambda e: e["date"], reverse=True)
     return render_template("index.html", max_files=MAX_FILES, max_mb=MAX_UPLOAD_MB, keep_days=store.KEEP_DAYS,
-                           engines=store.engines())
+                           engines=versions, online=online)
 
 
 def check_limits(db, who):
@@ -123,7 +128,7 @@ def create_job():
             abort(400, f"Höchstens {MAX_FILES} Dateien auf einmal.")
 
         job_id, delete_token = secrets.token_urlsafe(16), secrets.token_urlsafe(16)
-        base = store.upload_dir(job_id)
+        base, known = store.upload_dir(job_id), store.engines(db)
         names, revisions, states, seen = [], set(), set(), set()
         try:
             for f in files:
@@ -139,7 +144,7 @@ def create_job():
                     shutil.rmtree(os.path.join(base, str(i)))
                     continue
                 seen.add(digest)
-                rev, state = read_revision(path, name)
+                rev, state = read_revision(known, path, name)
                 names.append(name)
                 revisions.add(rev)
                 states.add(state)
@@ -148,7 +153,7 @@ def create_job():
             check_limits(db, who)  # again, there may have been other uploads at the same time
             db.execute("INSERT INTO jobs (id, delete_hash, status, created, ip_hash, files, revisions) "
                        "VALUES (?,?,?,?,?,?,?)",
-                       (job_id, hashlib.sha256(delete_token.encode()).hexdigest(), status, store.now(), who,
+                       (job_id, store.digest(delete_token), status, store.now(), who,
                         json.dumps(names), json.dumps(sorted(revisions))))
             db.execute("COMMIT")
         except BaseException:
@@ -176,13 +181,13 @@ def job_page(job_id):
 @app.get("/api/jobs/<job_id>")
 def job_status(job_id):
     with store.connect() as db:
-        job = load_job(db, job_id)
+        job, online = load_job(db, job_id), store.online(db)
         ahead = [j["id"] for j in store.queue(db)].index(job_id) if job["status"] == "queued" else 0
     reports = [dict(r, url=url_for("report", job_id=job_id, n=i) if r.get("file") else None)
                for i, r in enumerate(json.loads(job["reports"]))]
     for r in reports:
         r.pop("file", None)
-    return jsonify(status=job["status"], ahead=ahead, files=json.loads(job["files"]),
+    return jsonify(status=job["status"], online=online, ahead=ahead, files=json.loads(job["files"]),
                    revisions=json.loads(job["revisions"]), step=job["step"], pct=job["pct"], error=job["error"],
                    created=job["created"], expires=job["created"] + store.KEEP_DAYS * 86400, reports=reports)
 
@@ -192,7 +197,7 @@ def delete_job(job_id):
     token = request.headers.get("X-Delete-Token", "")
     with store.connect() as db:
         job = load_job(db, job_id)
-        if not hmac.compare_digest(hashlib.sha256(token.encode()).hexdigest(), job["delete_hash"]):
+        if not hmac.compare_digest(store.digest(token), job["delete_hash"]):
             abort(403, "Löschen kann nur, wer die Replays hochgeladen hat.")
         db.execute("DELETE FROM jobs WHERE id=?", (job_id,))
     store.remove_files(job_id)

@@ -1,7 +1,7 @@
 FROM python:3.13-slim-trixie
 COPY requirements.txt /app/
 RUN pip install --no-cache-dir -r /app/requirements.txt
-RUN useradd --uid 10001 --create-home app && mkdir -p /data /spool /engines /requests && chown app:app /data /spool /engines /requests
+RUN useradd --uid 10001 --create-home app && mkdir -p /data && chown app:app /data
 COPY *.py /app/
 COPY templates /app/templates
 COPY static /app/static

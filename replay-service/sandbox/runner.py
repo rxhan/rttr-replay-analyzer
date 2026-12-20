@@ -1,13 +1,13 @@
 """Analyses one job from the spool directory, then exits (Docker restarts the container with a clean state).
 
-Protocol (all inside SPOOL_DIR, written by web/dispatcher.py unless noted):
+Protocol (all inside SPOOL_DIR, written by worker/worker.py unless noted):
     in/job.json            {"token": str, "files": [name, ...]}   appears atomically by rename
     in/<index>/<name>      the uploaded replays
     started                token of the job being worked on        (written here)
     progress.json          {"token", "step", "pct"}                (written here)
     out/result.json        {"token", "ok", "error", "reports"}     (written here, out/ appears by rename)
     out/<n>.html           reports
-The dispatcher removes in/ and out/ afterwards.
+The worker removes in/ and out/ afterwards.
 """
 from __future__ import annotations
 
@@ -214,7 +214,7 @@ def run_once():
     proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--child"], start_new_session=POSIX)
     error = "Interner Fehler bei der Auswertung."
     deadline = time.monotonic() + JOB_TIMEOUT
-    # End as soon as the dispatcher can see a result or has taken the job away. A process that a manipulated replay
+    # End as soon as the worker can see a result or has taken the job away. A process that a manipulated replay
     # has taken over must not be alive when the next job arrives.
     while proc.poll() is None and not os.path.lexists(OUT) and current_token() == token:
         if time.monotonic() > deadline:

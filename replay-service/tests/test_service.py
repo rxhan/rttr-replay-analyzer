@@ -5,20 +5,30 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
 TMP = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
 os.environ.update(DATA_DIR=os.path.join(TMP.name, "data"), ENGINES_DIR=os.path.join(TMP.name, "engines"),
                   SPOOL_DIRS=os.path.join(TMP.name, "spool"),
-                  REQUESTS_DIR=os.path.join(TMP.name, "requests"), SETTLE_SECONDS="0", JOBS_PER_HOUR="5", MAX_FILES="3", MIN_FREE_MB="0")
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "web"))
-import app as web  # noqa: E402
-import dispatcher  # noqa: E402
-import store  # noqa: E402
+                  REQUESTS_DIR=os.path.join(TMP.name, "requests"), SETTLE_SECONDS="0", POLL_SECONDS="0",
+                  HEARTBEAT_SECONDS="0", JOBS_PER_HOUR="5", MAX_FILES="3", MIN_FREE_MB="0")
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", d) for d in ("web", "worker")]
+from werkzeug.serving import WSGIRequestHandler, make_server  # noqa: E402
 
-ENGINES, SPOOL = store.ENGINES, dispatcher.SPOOLS[0]
-os.makedirs(dispatcher.REQUESTS)
+import app as web  # noqa: E402
+import janitor  # noqa: E402
+import store  # noqa: E402
+import worker  # noqa: E402
+import workers  # noqa: E402
+
+ENGINES, SPOOL = worker.ENGINES, worker.SPOOLS[0]
+os.makedirs(worker.REQUESTS)
+WSGIRequestHandler.log = lambda *_: None
+HTTP = make_server("127.0.0.1", 0, web.app, threaded=True)  # the worker talks to the site over real HTTP
+URL = f"http://127.0.0.1:{HTTP.port}"
+threading.Thread(target=HTTP.serve_forever, daemon=True).start()
 
 
 def rpl(rev=b"aaaaaaaa", major=8, tail=b"x"):
@@ -37,7 +47,10 @@ class ServiceTest(unittest.TestCase):
         put(os.path.join(ENGINES, "aaaaaaaa", "engine.json"), b'{"commit_date": "2026-11-05T00:00:00"}')
         with store.connect() as db:
             db.execute("DELETE FROM jobs")
-        self.slot = dispatcher.Slot(SPOOL)
+            db.execute("DELETE FROM workers")
+            self.server = worker.Server(URL, store.add_worker(db, "a"))
+        worker.sync(self.server)
+        self.slot = worker.Slot(self.server, SPOOL)
 
     def upload(self, *files, ip="1.2.3.4"):
         return self.c.post("/api/jobs", data={"replays": [(io.BytesIO(d), n) for n, d in files]},
@@ -47,9 +60,13 @@ class ServiceTest(unittest.TestCase):
         return self.c.get("/api/jobs/" + job_id).json
 
     def tick(self):
+        worker.sync(self.server)
+        self.slot.tick()
+
+    def age(self, job_id, seconds=999):
         with store.connect() as db:
-            dispatcher.check_engines(db)
-            self.slot.tick(db)
+            db.execute("UPDATE jobs SET lease_until=lease_until-? WHERE id=?", (seconds, job_id))
+            store.expire_leases(db)
 
     def answer(self, reports, token=None, **files):
         """What a sandbox would leave behind."""
@@ -135,7 +152,7 @@ class ServiceTest(unittest.TestCase):
         bad = self.upload(("a.rpl", rpl(rev=b"cccccccc"))).json["id"]
         self.tick()
         self.assertEqual(self.status(good)["status"], "waiting_engine")
-        self.assertEqual(sorted(os.listdir(dispatcher.REQUESTS)), ["bbbbbbbb", "cccccccc"])
+        self.assertEqual(sorted(os.listdir(worker.REQUESTS)), ["bbbbbbbb", "cccccccc"])
         put(os.path.join(ENGINES, "bbbbbbbb", "engine.json"), b"{}")
         put(os.path.join(ENGINES, "cccccccc.failed"), b"nicht offiziell")
         self.tick()
@@ -174,11 +191,104 @@ class ServiceTest(unittest.TestCase):
         self.tick()
         self.assertIsNone(self.slot.job)
 
+    def test_silent_worker_loses_job(self):
+        job = self.upload(("a.rpl", rpl())).json["id"]
+        self.tick()
+        with store.connect() as db:
+            other = worker.Server(URL, store.add_worker(db, "b"))
+        other.call("POST", "sync", {"engines": {"aaaaaaaa": "2026-11-05"}})
+        self.assertIsNone(other.call("POST", "claim")["job"])
+        self.age(job)
+        self.assertEqual(self.status(job)["status"], "queued")
+        taken = other.call("POST", "claim")["job"]
+        self.assertEqual(taken["id"], job)
+        self.answer([{"file": "0.html"}], _0=b"late")
+        self.tick()  # 410, the result of the first worker is dropped
+        self.assertIsNone(self.slot.job)
+        self.assertEqual(self.status(job)["status"], "running")
+        self.assertFalse(os.path.exists(store.report_dir(job)))
+        other.call("POST", f"jobs/{job}/result", {"error": "x"}, lease=taken["lease"])
+        other.call("POST", f"jobs/{job}/result", {"error": "y"}, lease=taken["lease"])  # repeated: no harm
+        self.assertEqual((self.status(job)["status"], self.status(job)["error"]), ("failed", "x"))
+
+    def test_short_interruption_keeps_the_work(self):
+        job = self.upload(("a.rpl", rpl())).json["id"]
+        self.tick()
+        self.age(job)
+        other = worker.Slot(self.server, SPOOL + "2")  # second sandbox of the same worker must not take it
+        other.tick()
+        self.assertIsNone(other.job)
+        self.answer([{"file": "0.html"}], _0=b"still good")
+        self.tick()
+        self.assertEqual(self.status(job)["status"], "done")
+
+    def test_gives_up_after_three_attempts(self):
+        job = self.upload(("a.rpl", rpl())).json["id"]
+        for want in ("queued", "queued", "failed"):
+            self.slot.drop()
+            self.tick()
+            self.assertEqual(self.status(job)["status"], "running")
+            self.age(job)
+            self.assertEqual(self.status(job)["status"], want)
+
+    def test_planned_stop_gives_job_back(self):
+        job = self.upload(("a.rpl", rpl())).json["id"]
+        for _ in range(5):  # does not count as an attempt
+            self.tick()
+            self.assertEqual(self.status(job)["status"], "running")
+            self.slot.release()
+            self.assertEqual(self.status(job)["status"], "queued")
+
+    def test_server_away(self):
+        job = self.upload(("a.rpl", rpl())).json["id"]
+        self.tick()
+        self.answer([{"file": "0.html"}], _0=b"x")
+        self.server.url = "http://127.0.0.1:1"
+        self.slot.tick()
+        self.assertIsNotNone(self.slot.job)  # keeps the result
+        self.server.url = URL
+        self.slot.tick()
+        self.assertEqual(self.status(job)["status"], "done")
+
+    def test_worker_access(self):
+        job = self.upload(("a.rpl", rpl())).json["id"]
+        for path in ("sync", "claim", f"jobs/{job}/progress", f"jobs/{job}/result", f"jobs/{job}/release"):
+            for head in ({}, {"Authorization": "Bearer "}, {"Authorization": "Bearer rttr_wrong"}):
+                self.assertEqual(self.c.post("/api/worker/" + path, headers=head, json={}).status_code, 401)
+        self.assertEqual(self.c.get(f"/api/worker/jobs/{job}/files/0").status_code, 401)
+        with self.assertRaises(worker.Gone):  # valid token, but not the own job
+            self.server.call("GET", f"jobs/{job}/files/0", lease="x")
+        self.tick()
+        self.assertTrue(self.status(job)["online"])
+        self.assertEqual(workers.main(["remove", "a"]), 0)
+        with self.assertRaisesRegex(worker.Unreachable, "401"):
+            self.server.call("POST", "claim")
+        self.assertFalse(self.status(job)["online"])
+        with store.connect() as db:
+            store.expire_leases(db)
+        self.assertEqual(self.status(job)["status"], "queued")
+
+    def test_token_only_over_https(self):
+        for url in ("http://replays.example.org", "http://1.2.3.4:8455", "ftp://x", ""):
+            with self.assertRaises(SystemExit):
+                worker.Server(url, "t")
+        for url in ("https://replays.example.org", "http://web:8000"):
+            worker.Server(url, "t")
+
+    def test_hostile_server(self):
+        for files in ([{"name": "../../x.rpl", "size": 1}], [{"name": "a.rpl", "size": 10**12}], "x", [], [{}]):
+            self.slot.server = type("S", (), {"held": set(), "call": lambda s, m, p, d=None, **k: {
+                "job": {"id": "a" * 22, "lease": "b" * 22, "files": files}} if p == "claim" else {}})()
+            self.slot.tick()
+            self.assertIsNotNone(self.slot.error)
+            self.assertFalse(os.path.exists(os.path.join(SPOOL, "in")))
+            self.slot.drop()
+
     def test_cleanup(self):
         job = self.upload(("a.rpl", rpl())).json["id"]
         with store.connect() as db:
             db.execute("UPDATE jobs SET created=created-?", (40 * 86400,))
-            dispatcher.cleanup(db)
+            janitor.cleanup(db)
         self.assertEqual(self.c.get("/j/" + job).status_code, 404)
         self.assertFalse(os.path.exists(store.upload_dir(job)))
 

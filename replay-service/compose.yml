@@ -1,3 +1,6 @@
+# Two halves, chosen with COMPOSE_PROFILES in .env (see .env.example):
+#   public   web site and queue, small, reachable from the internet
+#   worker   simulation, needs computing power but no open port
 # Start:          docker compose up -d --build
 # Versions are built on demand; by hand: docker compose exec builder bash /opt/engine/build_engine.sh <revision>
 name: rttr-replays
@@ -9,8 +12,27 @@ x-hardened: &hardened
   security_opt: ["no-new-privileges:true"]
   logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
 
+x-web: &web
+  <<: *hardened
+  profiles: [public]
+  image: rttr-replays-web
+  build: web
+  tmpfs: ["/tmp:size=64m,mode=1777"]
+  mem_limit: ${WEB_MEMORY:-768m}
+  oom_score_adj: 500        # rather than anything else on this machine
+  pids_limit: 128
+  environment:
+    KEEP_DAYS: ${KEEP_DAYS:-30}
+    JOBS_PER_HOUR: ${JOBS_PER_HOUR:-10}
+    MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-64}
+    MIN_FREE_MB: ${MIN_FREE_MB:-2048}
+    TRUST_PROXY: 1
+    TMPDIR: /data/tmp       # uploads while they are read
+  volumes: ["data:/data"]
+
 x-sandbox: &sandbox
   <<: *hardened
+  profiles: [worker]
   image: rttr-replays-sandbox
   build:
     context: sandbox
@@ -24,9 +46,11 @@ x-sandbox: &sandbox
   pids_limit: 64
 
 services:
+  # ---- public ----
   # The only way in: limits, buffering, HTTPS
   proxy:
     <<: *hardened
+    profiles: [public]
     image: rttr-replays-proxy
     build: proxy
     ports: ["${BIND:-127.0.0.1:8080}:8080"]
@@ -34,7 +58,7 @@ services:
     depends_on: [web, upload]
     ulimits: {nofile: 16384}
     tmpfs: ["/tmp:size=16m,mode=1777"]
-    mem_limit: 512m
+    mem_limit: ${PROXY_MEMORY:-512m}
     pids_limit: 32
     environment:
       DOMAIN: ${DOMAIN:-}
@@ -44,42 +68,41 @@ services:
       test: ["CMD", "curl", "-so", "/dev/null", "http://127.0.0.1:8080/healthz"]
       interval: 30s
 
-  web: &web
-    <<: *hardened
-    image: rttr-replays-web
-    build: web
-    networks: [inner]       # no way out, reachable only from the proxy
-    tmpfs: ["/tmp:size=64m,mode=1777"]
-    mem_limit: 768m
-    pids_limit: 128
-    environment:
-      KEEP_DAYS: ${KEEP_DAYS:-30}
-      JOBS_PER_HOUR: ${JOBS_PER_HOUR:-10}
-      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-64}
-      TRUST_PROXY: 1
-      TMPDIR: /data/tmp     # uploads while they are read
-    volumes: ["data:/data", "engines:/engines:ro"]
-    healthcheck:
+  web:
+    <<: *web
+    networks: &inner [inner]    # no way out, reachable only from the proxy and a worker on this machine
+    healthcheck: &web-health
       test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=5)"]
       interval: 30s
 
-  # Same program, only for POST /api/jobs: large uploads must not hold up the pages
+  # Same program for uploads and workers: large transfers must not hold up the pages
   upload:
     <<: *web
+    networks: *inner
+    healthcheck: *web-health
 
-  dispatcher:
-    <<: *hardened
-    image: rttr-replays-web
-    command: ["python", "dispatcher.py"]
-    depends_on: [web]
+  janitor:
+    <<: *web
+    command: ["python", "janitor.py"]
     network_mode: none
+    mem_limit: 128m
+
+  # ---- worker: fetches jobs from SERVER_URL, needs no open port ----
+  worker:
+    <<: *hardened
+    profiles: [worker]
+    image: rttr-replays-worker
+    build: worker
+    networks: [uplink, inner]   # inner: web site on the same machine
     tmpfs: ["/tmp:size=64m,mode=1777"]
     mem_limit: 512m
     pids_limit: 32
     environment:
-      KEEP_DAYS: ${KEEP_DAYS:-30}
+      SERVER_URL: ${SERVER_URL:-http://web:8000}
+      WORKER_TOKEN: ${WORKER_TOKEN:-}
+      ALLOW_HTTP: ${ALLOW_HTTP:-0}
       SPOOL_DIRS: /spool/1,/spool/2
-    volumes: ["data:/data", "engines:/engines:ro", "requests:/requests", "spool1:/spool/1", "spool2:/spool/2"]
+    volumes: ["engines:/engines:ro", "requests:/requests", "spool1:/spool/1", "spool2:/spool/2"]
 
   # One sandbox = one analysis at a time. Each exits after its job and is restarted clean.
   sandbox1:
@@ -92,6 +115,7 @@ services:
   # Needs the network (GitHub), but sees neither database nor replays
   builder:
     <<: *hardened
+    profiles: [worker]
     image: rttr-replays-builder
     build: engine
     networks: [build]
@@ -107,6 +131,7 @@ services:
 networks:
   edge: {enable_ipv6: true} # otherwise all IPv6 visitors would share one address
   inner: {internal: true}
+  uplink:
   build:
 
 volumes:

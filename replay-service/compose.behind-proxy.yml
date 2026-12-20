@@ -1,0 +1,12 @@
+# HTTPS is done by a reverse proxy that already runs on this machine, e.g. Caddy. Both share the network FRONT_NETWORK
+# (docker network create --ipv6 web-edge), the site is http://rttr-replays:8080 there. See README.
+services:
+  proxy:
+    ports: !reset []
+    networks: !override
+      front: {aliases: [rttr-replays]}
+      inner: {}
+    environment:
+      BEHIND_PROXY: 1
+networks:
+  front: {external: true, name: "${FRONT_NETWORK:-web-edge}"}
