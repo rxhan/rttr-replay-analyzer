@@ -26,6 +26,7 @@ import janitor  # noqa: E402
 import store  # noqa: E402
 import worker  # noqa: E402
 import workers  # noqa: E402
+from test_map import swd  # noqa: E402
 
 ENGINES, SPOOL = worker.ENGINES, worker.SPOOLS[0]
 os.makedirs(worker.REQUESTS)
@@ -57,9 +58,9 @@ class ServiceTest(unittest.TestCase):
         worker.sync(self.server)
         self.slot = worker.Slot(self.server, SPOOL)
 
-    def upload(self, *files, ip="1.2.3.4"):
-        return self.c.post("/api/jobs", data={"replays": [(io.BytesIO(d), n) for n, d in files]},
-                           environ_base={"REMOTE_ADDR": ip})
+    def upload(self, *files, ip="1.2.3.4", kind=None):
+        data = {"replays": [(io.BytesIO(d), n) for n, d in files], **({"kind": kind} if kind else {})}
+        return self.c.post("/api/jobs", data=data, environ_base={"REMOTE_ADDR": ip})
 
     def status(self, job_id):
         return self.c.get("/api/jobs/" + job_id).json
@@ -110,6 +111,41 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.c.delete("/api/jobs/" + job, headers={"X-Delete-Token": "x"}).status_code, 403)
         self.assertEqual(self.c.delete("/api/jobs/" + job, headers={"X-Delete-Token": r.json["delete_token"]}).status_code, 204)
         self.assertEqual(self.c.get(s["reports"][0]["url"]).status_code, 404)
+
+    def test_map_job(self):
+        r = self.upload(("Meine Karte.SWD", swd()), kind="map")
+        self.assertEqual(r.status_code, 201)
+        job = r.json["id"]
+        s = self.status(job)
+        self.assertEqual((s["status"], s["kind"], s["files"], s["revisions"]), ("queued", "map", ["Meine Karte.swd"], []))
+        self.tick()
+        self.assertEqual(self.status(job)["status"], "running")
+        with open(os.path.join(SPOOL, "in", "job.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["kind"], "map")
+        self.assertTrue(os.path.isfile(os.path.join(SPOOL, "in", "0", "Meine Karte.swd")))
+        self.answer([{"kind": "map", "file": "0.html", "map": "Testinsel", "size": "24 x 20", "players": ["Anna", "Spieler 2"],
+                      "parts": ["Meine Karte.swd"], "duration_min": "x"}], _0=b"<h1>Karte</h1>")
+        self.tick()
+        s = self.status(job)
+        self.assertEqual(s["status"], "done")
+        rep = s["reports"][0]
+        self.assertEqual((rep["kind"], rep["size"], rep["players"], rep.get("duration_min")),
+                         ("map", "24 x 20", ["Anna", "Spieler 2"], None))
+        page = self.c.get(rep["url"] + "?download=1")
+        self.assertIn("Meine Karte_karte.html", page.headers["Content-Disposition"])
+        self.assertIn("allow-downloads", page.headers["Content-Security-Policy"])
+        # a replay with the map inside needs no engine of its version
+        r = self.upload(("spiel.rpl", rpl(rev=b"12345678")), kind="map")
+        self.assertEqual((r.status_code, self.status(r.json["id"])["status"]), (201, "queued"))
+
+    def test_map_rejects(self):
+        for files, kind in (([("a.swd", swd()), ("b.swd", swd(name=b"B"))], "map"), ([("a.txt", b"hello")], "map"),
+                            ([("a.swd", b"RTTRRP2" + bytes(20))], "map"), ([("a.rpl", rpl(major=6))], "map"),
+                            ([("a.rpl", swd())], "map"), ([("a.swd", swd())], "other"), ([("a.swd", swd())], None)):
+            self.assertEqual(self.upload(*files, kind=kind).status_code, 400, (files[0][0], kind))
+        self.assertEqual(web.clean_name("C:\\maps\\Insel.WLD", 0, web.MAP_TYPES), "Insel.wld")
+        self.assertEqual(web.clean_name("Insel.txt", 0, web.MAP_TYPES), "Insel.txt.swd")
+        self.assertEqual(web.clean_name(".swd", 0, web.MAP_TYPES), "karte-1.swd")
 
     def test_rejects(self):
         before = os.listdir(os.path.join(store.DATA, "uploads"))

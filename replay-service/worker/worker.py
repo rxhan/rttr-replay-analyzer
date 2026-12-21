@@ -204,25 +204,25 @@ class Slot:
         self.since = self.beat_at = time.monotonic()
         log(f"job {job['id'][:6]}: started")
         try:
-            self.fetch(job.get("files"))
+            self.fetch(job.get("files"), "map" if job.get("kind") == "map" else "replay")
         except (ValueError, KeyError, TypeError, OSError):
             traceback.print_exc()
             self.error = "Interner Fehler beim Start der Auswertung."
 
-    def fetch(self, files):
+    def fetch(self, files, kind="replay"):
         if not isinstance(files, list) or not 0 < len(files) <= MAX_FILES:
             raise ValueError("invalid file list")
         names, sizes = [f["name"] for f in files], [f["size"] for f in files]
         if not all(type(s) is int and s >= 0 for s in sizes) or sum(sizes) > MAX_JOB:
             raise ValueError("invalid file sizes")
         for i, (name, size) in enumerate(zip(names, sizes)):
-            if not re.fullmatch(r"[\w\-. ()]{1,60}\.rpl", name) or name.startswith("."):
+            if not re.fullmatch(r"[\w\-. ()]{1,60}\.(rpl|swd|wld)", name) or name.startswith("."):
                 raise ValueError("invalid file name")
             os.makedirs(self.p(f"in.tmp/{i}"))
             with open(self.p(f"in.tmp/{i}/{name}"), "wb") as f:
                 self.call("GET", f"files/{i}", sink=f, limit=size)
         with open(self.p("in.tmp/job.json"), "w", encoding="utf-8") as f:
-            json.dump({"token": self.token, "files": names}, f)
+            json.dump({"token": self.token, "files": names, "kind": kind}, f)
         os.rename(self.p("in.tmp"), self.p("in"))
 
     def deliver(self):
@@ -261,7 +261,7 @@ class Slot:
                 self.deliver()
             elif not os.path.lexists(self.p("in")):  # the server was unreachable during the download
                 remove(self.p("in.tmp"))
-                self.fetch(self.job["files"])
+                self.fetch(self.job["files"], "map" if self.job.get("kind") == "map" else "replay")
             elif now - self.since > JOB_LIMIT:
                 self.error = "Die Auswertung hat zu lange gedauert."
             elif now - self.beat_at >= HEARTBEAT:

@@ -55,7 +55,7 @@ def state():
         settings = {k: store.setting(db, k) == "1" for k in SETTINGS}
 
     def info(j):
-        return {**{k: j[k] for k in ("id", "status", "created", "started", "finished", "step", "pct", "error", "attempts")},
+        return {**{k: j[k] for k in ("id", "kind", "status", "created", "started", "finished", "step", "pct", "error", "attempts")},
                 "files": json.loads(j["files"]), "revisions": json.loads(j["revisions"]),
                 "worker": names.get(j["worker"]), "reports": len(json.loads(j["reports"])),
                 "retry": j["status"] == "failed" and os.path.isdir(store.upload_dir(j["id"]))}

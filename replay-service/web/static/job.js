@@ -9,7 +9,20 @@ function fail(msg) { $('error').textContent = msg || ''; $('error').hidden = !ms
 
 function duration(min) { return min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`; }
 
+function mapCard(r) {
+  const c = node('section', '', 'panel report');
+  c.append(node('h2', r.map || 'Karte'));
+  const named = r.players.filter((p) => !/^Spieler \d+$/.test(p));
+  c.append(node('p', `${r.size} Punkte · ${r.players.length} Startpositionen${named.length ? ' · ' + named.join(', ') : ''}`));
+  const a = node('div', '', 'actions'), open = node('a', 'Kartenanalyse öffnen', 'button primary'), dl = node('a', 'Herunterladen', 'button');
+  open.href = r.url; dl.href = r.url + '?download=1';
+  a.append(open, dl); c.append(a);
+  c.append(node('p', 'Datei: ' + r.parts.join(', '), 'note'));
+  return c;
+}
+
 function reportCard(r) {
+  if (r.kind === 'map' && !r.error) return mapCard(r);
   const c = node('section', '', 'panel report');
   c.append(node('h2', r.map || 'Partie'));
   if (r.error) { c.append(node('p', r.error, 'error')); }
@@ -27,6 +40,7 @@ function reportCard(r) {
 
 function render(j) {
   const bar = $('bar'), running = j.status === 'running';
+  if (j.kind === 'map' && $('title').textContent !== 'Kartenanalyse') $('title').textContent = 'Kartenanalyse';
   let head = {
     queued: j.ahead ? `In der Warteschlange, ${j.ahead} ${j.ahead === 1 ? 'Auftrag' : 'Aufträge'} vor dir` : 'Du bist als Nächstes dran',
     waiting_engine: 'Deine RTTR-Version wird eingerichtet',
@@ -48,7 +62,7 @@ function render(j) {
   const finished = j.status === 'done' || j.status === 'failed';
   if (finished) {
     if (j.status === 'done') $('reports').replaceChildren(...j.reports.map(reportCard));
-    document.title = `${j.status === 'done' ? 'Fertig' : 'Fehlgeschlagen'} – RTTR Replay-Analyse`;
+    document.title = `${j.status === 'done' ? 'Fertig' : 'Fehlgeschlagen'} – ${j.kind === 'map' ? 'Kartenanalyse' : 'RTTR Replay-Analyse'}`;
     $('files').textContent = '';
   } else $('files').textContent = 'Dateien: ' + j.files.join(', ');
   return finished;

@@ -38,7 +38,7 @@ x-sandbox: &sandbox
   image: rttr-replays-sandbox
   build:
     context: sandbox
-    additional_contexts: {analyzer: ../replay-analyzer}
+    additional_contexts: {analyzer: ../replay-analyzer, maps: ../map-analysis}
   network_mode: none        # no network at all
   tmpfs: ["/tmp:size=512m,mode=1777"]
   mem_limit: ${SANDBOX_MEMORY:-2g}

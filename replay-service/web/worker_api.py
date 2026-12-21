@@ -118,7 +118,7 @@ def claim():
         except OSError:
             store.finish(db, job["id"], "failed", "Interner Fehler beim Start der Auswertung.")
             return jsonify(job=None)
-    return jsonify(job={"id": job["id"], "lease": lease, "files": files})
+    return jsonify(job={"id": job["id"], "lease": lease, "files": files, "kind": job["kind"]})
 
 
 @api.get("/jobs/<job_id>/files/<int:n>")
@@ -173,7 +173,10 @@ def result(job_id):
         for n, r in enumerate(data["reports"][:MAX_REPORTS] if isinstance(data.get("reports"), list) else []):
             r = r if isinstance(r, dict) else {}
             info = {"map": text(r.get("map"), 100), "parts": texts(r.get("parts"), 50, 100) or ["replay.rpl"]}
-            if not r.get("error") and os.path.isfile(os.path.join(store.report_dir(job_id), f"{n}.html.gz")):
+            if not r.get("error") and os.path.isfile(os.path.join(store.report_dir(job_id), f"{n}.html.gz")) \
+                    and r.get("kind") == "map":
+                info.update(file=f"{n}.html", kind="map", size=text(r.get("size"), 20), players=texts(r.get("players"), 8, 60))
+            elif not r.get("error") and os.path.isfile(os.path.join(store.report_dir(job_id), f"{n}.html.gz")):
                 minutes = r.get("duration_min")
                 info.update(file=f"{n}.html", duration_min=minutes if type(minutes) is int else 0,
                             saved=text(r.get("saved"), 40), players=texts(r.get("players"), 32, 60),

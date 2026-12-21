@@ -1,8 +1,27 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
 const form = $('form'), input = $('file'), drop = $('drop'), list = $('list'), bar = $('bar'), send = $('send');
-const maxFiles = +form.dataset.maxFiles, maxBytes = form.dataset.maxMb * 1048576;
+const maxBytes = form.dataset.maxMb * 1048576;
 let files = [], busy = false;
+const MODES = {
+  replay: { max: +form.dataset.maxFiles, accept: '.rpl', pattern: /\.rpl$/i, pick: 'Replays auswählen',
+            wrong: 'Keine Replay-Datei (.rpl)', send: 'Auswerten' },
+  map: { max: 1, accept: '.swd,.wld,.rpl', pattern: /\.(swd|wld|rpl)$/i, pick: 'Karte oder Replay auswählen',
+         wrong: 'Keine Karte (.swd, .wld) und kein Replay (.rpl)', send: 'Karte analysieren' },
+};
+const kind = () => form.elements.kind.value;
+const mode = () => MODES[kind()];
+
+function setMode() {
+  const m = mode();
+  input.accept = m.accept; input.multiple = m.max > 1;
+  $('pick').textContent = m.pick;
+  for (const p of form.querySelectorAll('[data-kind]')) p.hidden = p.dataset.kind !== kind();
+  files = files.filter((f) => m.pattern.test(f.name)).slice(0, m.max);
+  if (!busy) send.textContent = m.send;
+  fail(); show();
+}
+for (const r of form.elements.kind) r.onchange = setMode;
 
 const size = (n) => n < 1048576 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1).replace('.', ',')} MB`;
 function fail(msg) { $('error').textContent = msg || ''; $('error').hidden = !msg; }
@@ -26,12 +45,16 @@ function show() {
 function addFiles(added) {
   fail();
   const wrong = [];
+  const m = mode();
   for (const f of added) {
-    if (!/\.rpl$/i.test(f.name)) wrong.push(f.name);
+    if (!m.pattern.test(f.name)) wrong.push(f.name);
     else if (!files.some((o) => o.name === f.name && o.size === f.size && o.lastModified === f.lastModified)) files.push(f);
   }
-  if (wrong.length) fail(`Keine Replay-Datei (.rpl): ${wrong.join(', ')}`);
-  if (files.length > maxFiles) { files = files.slice(0, maxFiles); fail(`Es sind höchstens ${maxFiles} Dateien auf einmal möglich.`); }
+  if (wrong.length) fail(`${m.wrong}: ${wrong.join(', ')}`);
+  if (files.length > m.max) {
+    files = m.max === 1 ? files.slice(-1) : files.slice(0, m.max);
+    if (m.max > 1) fail(`Es sind höchstens ${m.max} Dateien auf einmal möglich.`);
+  }
   files.sort((a, b) => a.name.localeCompare(b.name));
   show();
 }
@@ -41,7 +64,7 @@ for (const ev of ['dragenter', 'dragover']) drop.addEventListener(ev, (e) => { e
 for (const ev of ['dragleave', 'drop']) drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); });
 drop.addEventListener('drop', (e) => { if (!busy) addFiles(e.dataTransfer.files); });
 
-function reset(msg) { busy = false; bar.hidden = true; send.textContent = 'Auswerten'; show(); fail(msg); }
+function reset(msg) { busy = false; bar.hidden = true; send.textContent = mode().send; show(); fail(msg); }
 
 form.onsubmit = (e) => {
   e.preventDefault();
@@ -50,6 +73,7 @@ form.onsubmit = (e) => {
   fail(); busy = true; show();
   bar.hidden = false; bar.value = 0; send.textContent = 'Wird hochgeladen …';
   const data = new FormData();
+  data.append('kind', kind());
   for (const f of files) data.append('replays', f, f.name);
   const xhr = new XMLHttpRequest();  // fetch has no upload progress
   xhr.open('POST', '/api/jobs');
@@ -64,3 +88,4 @@ form.onsubmit = (e) => {
   };
   xhr.send(data);
 };
+setMode();  // the browser may have kept the choice of an earlier visit

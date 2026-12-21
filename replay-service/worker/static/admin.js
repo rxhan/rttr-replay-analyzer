@@ -53,7 +53,7 @@ function fill(id, rows, empty) {
 function files(j) {
   const a = node('a', j.files.join(', '));
   a.href = `${site}/j/${j.id}`; a.target = '_blank'; a.rel = 'noreferrer';
-  return [a, node('div', `${j.id.slice(0, 6)} · RTTR ${j.revisions.join(', ')}`, 'dim')];
+  return [a, node('div', `${j.id.slice(0, 6)} · ${j.kind === 'map' ? 'Kartenanalyse' : 'RTTR ' + j.revisions.join(', ')}`, 'dim')];
 }
 
 function jobRow(j, pos) {

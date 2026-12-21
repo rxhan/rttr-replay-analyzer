@@ -1,6 +1,6 @@
 # RTTR Replay-Service
 
-Webseite, auf der man Replays hochlädt und als Report zurückbekommt. Nutzt den Analyzer aus `../replay-analyzer`.
+Webseite, auf der man Replays hochlädt und als Report zurückbekommt. Nutzt den Analyzer aus `../replay-analyzer`. Außerdem lassen sich Karten analysieren (Kartendatei oder Replay, siehe [`../map-analysis`](../map-analysis/README.md)): Das läuft ebenfalls in der Sandbox, braucht aber keinen RTTR-Build und dauert nur Sekunden.
 
 Der Dienst besteht aus zwei Hälften, die auf einem oder auf zwei Rechnern laufen, dazu kommt eine [Verwaltung](#verwaltung) fürs eigene Netz:
 
@@ -24,7 +24,7 @@ Browser ─► proxy ─┬► web ────┐                ┌── work
 **worker**
 
 - **worker**: holt Aufträge ab, verteilt sie auf die Sandboxen und liefert die Reports ab.
-- **sandbox**: liest und simuliert die Replays. Kein Netz, keine Datenbank, kein Token, schreibgeschütztes System, begrenzter Speicher. Beendet sich nach jedem Auftrag und startet leer neu.
+- **sandbox**: liest und simuliert die Replays, analysiert Karten. Kein Netz, keine Datenbank, kein Token, schreibgeschütztes System, begrenzter Speicher. Beendet sich nach jedem Auftrag und startet leer neu.
 - **builder**: baut `replay-stats` für jede RTTR-Revision, die zum ersten Mal hochgeladen wird, in das Volume `engines`. Nur Commits aus Branches und Tags des offiziellen Repositorys ab v0.9.5. Bekommt vom worker nur die Revision, nie Replays.
 
 Mehrere Teile einer Partie werden automatisch erkannt und zusammengefügt; verschiedene Partien in einem Upload ergeben je einen Report. Replays werden nach der Auswertung auf beiden Seiten gelöscht, Reports nach 30 Tagen. Schlägt eine Auswertung fehl, bleiben die Replays höchstens 3 Tage auf der Webseite, damit sie wiederholt werden kann (`KEEP_FAILED_DAYS`; zusammen höchstens 500 MB, die ältesten gehen zuerst). IP-Adressen werden nur als Pseudonym für das Upload-Limit gespeichert, höchstens etwa zwei Stunden oder bis der Auftrag fertig ist. Das Zugriffsprotokoll des proxy enthält nur gekürzte Adressen und keine Links zu Reports. Der worker erfährt keine IP-Adressen.

@@ -29,6 +29,8 @@ MIN_FREE_MB = int(os.environ.get("MIN_FREE_MB", 2048))
 
 # Fixed start of every replay: signature, format major/minor, revision. Everything behind it is parsed in the sandbox only.
 SIGNATURE, HEADER_LEN, FORMATS = b"RTTRRP2", 17, (7, 8)
+# Map analysis: a Settlers 2 map, or a replay with the map inside (no engine needed)
+MAP_SIGNATURE, MAP_TYPES = b"WORLD_V1.0", (".swd", ".wld", ".rpl")
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_MB * MB + MB
@@ -76,10 +78,28 @@ def visitor(db):
     return hmac.new(key.encode(), ip.encode(), hashlib.sha256).hexdigest()
 
 
-def clean_name(raw, index):
+def clean_name(raw, index, types=(".rpl",)):
+    """A safe file name with one of the given extensions (the first if the name has none of them)."""
     name = re.split(r"[\\/]", raw or "")[-1]
-    stem = re.sub(r"[^\w\-. ()]+", "_", re.sub(r"\.rpl$", "", name, flags=re.I)).strip(" .")[:60]
-    return (stem or f"replay-{index + 1}") + ".rpl"
+    dot = name.rfind(".")
+    stem, ext = (name[:dot], name[dot:]) if dot >= 0 else (name, "")
+    if ext.lower() not in types:
+        stem, ext = name, types[0]
+    stem = re.sub(r"[^\w\-. ()]+", "_", stem).strip(" .")[:60]
+    return (stem or f"{'replay' if ext == '.rpl' else 'karte'}-{index + 1}") + ext.lower()
+
+
+def check_map_file(path, name):
+    """Only the start of the file: the map itself is read in the sandbox."""
+    with open(path, "rb") as f:
+        head = f.read(HEADER_LEN)
+    if name.endswith(".rpl"):
+        if not head.startswith(SIGNATURE) or len(head) < HEADER_LEN:
+            abort(400, f"{name} ist kein RTTR-Replay.")
+        if head[7] not in FORMATS:
+            abort(400, f"{name} hat das Replay-Format {head[7]}. Unterstützt werden Replays ab RTTR v0.9.5.")
+    elif not head.startswith(MAP_SIGNATURE):
+        abort(400, f"{name} ist keine Siedler-2-Karte.")
 
 
 def read_revision(known, path, name):
@@ -125,11 +145,15 @@ def create_job():
         who = visitor(db)
         check_limits(db, who)
 
+        kind = request.form.get("kind", "replay")
+        if kind not in ("replay", "map"):
+            abort(400, "Unbekannte Art der Auswertung.")
         files = [f for f in request.files.getlist("replays") if f.filename]
         if not files:
             abort(400, "Es wurde keine Datei ausgewählt.")
-        if len(files) > MAX_FILES:
-            abort(400, f"Höchstens {MAX_FILES} Dateien auf einmal.")
+        if len(files) > (1 if kind == "map" else MAX_FILES):
+            abort(400, "Für die Kartenanalyse bitte genau eine Datei auswählen." if kind == "map"
+                  else f"Höchstens {MAX_FILES} Dateien auf einmal.")
 
         job_id, delete_token = secrets.token_urlsafe(16), secrets.token_urlsafe(16)
         base, known = store.upload_dir(job_id), store.engines(db)
@@ -137,7 +161,7 @@ def create_job():
         try:
             for f in files:
                 i = len(names)
-                name = clean_name(f.filename, i)
+                name = clean_name(f.filename, i, MAP_TYPES if kind == "map" else (".rpl",))
                 os.makedirs(os.path.join(base, str(i)), exist_ok=True)
                 path = os.path.join(base, str(i), name)
                 f.save(path)
@@ -148,17 +172,20 @@ def create_job():
                     shutil.rmtree(os.path.join(base, str(i)))
                     continue
                 seen.add(digest)
-                rev, state = read_revision(known, path, name)
                 names.append(name)
+                if kind == "map":
+                    check_map_file(path, name)
+                    continue
+                rev, state = read_revision(known, path, name)
                 revisions.add(rev)
                 states.add(state)
             status = "waiting_engine" if "missing" in states else "queued"
             db.execute("BEGIN IMMEDIATE")
             check_limits(db, who)  # again, there may have been other uploads at the same time
-            db.execute("INSERT INTO jobs (id, delete_hash, status, created, ip_hash, files, revisions) "
-                       "VALUES (?,?,?,?,?,?,?)",
+            db.execute("INSERT INTO jobs (id, delete_hash, status, created, ip_hash, files, revisions, kind) "
+                       "VALUES (?,?,?,?,?,?,?,?)",
                        (job_id, store.digest(delete_token), status, store.now(), who,
-                        json.dumps(names), json.dumps(sorted(revisions))))
+                        json.dumps(names), json.dumps(sorted(revisions)), kind))
             db.execute("COMMIT")
         except BaseException:
             if db.in_transaction:
@@ -191,7 +218,7 @@ def job_status(job_id):
                for i, r in enumerate(json.loads(job["reports"]))]
     for r in reports:
         r.pop("file", None)
-    return jsonify(status=job["status"], online=online, ahead=ahead, files=json.loads(job["files"]),
+    return jsonify(status=job["status"], kind=job["kind"], online=online, ahead=ahead, files=json.loads(job["files"]),
                    revisions=json.loads(job["revisions"]), step=job["step"], pct=job["pct"], error=job["error"],
                    created=job["created"], expires=job["created"] + store.KEEP_DAYS * 86400, reports=reports)
 
@@ -225,10 +252,11 @@ def report(job_id, n):
     resp.headers["Vary"] = "Accept-Encoding"
     # The report is built from foreign files: own origin, no network, no access to this site
     resp.headers["Content-Security-Policy"] = (
-        "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+        "sandbox allow-scripts allow-downloads; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
         "img-src data: blob:; frame-ancestors 'none'")
     if request.args.get("download"):
-        stem = os.path.splitext(reports[n]["parts"][0])[0] + ("_gesamt" if len(reports[n]["parts"]) > 1 else "")
+        stem = os.path.splitext(reports[n]["parts"][0])[0] + ("_karte" if reports[n].get("kind") == "map" else
+                                                             "_gesamt" if len(reports[n]["parts"]) > 1 else "")
         resp.headers.set("Content-Disposition", "attachment", filename=stem + ".html")
     return resp
 

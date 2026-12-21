@@ -226,6 +226,8 @@ class Replay:
     chats: list
     checksums: dict  # player -> list of (gf, randChecksum)
     parse_errors: list
+    map_data: tuple | None = None  # (uncompressed size, bzip2 data) of the map, not in continued games
+    random_start: bool | None = None  # start positions shuffled (game setting); None: unknown
 
     def used_players(self):
         return [p for p in self.players if p.used]
@@ -391,13 +393,14 @@ def load_replay(path: str) -> Replay:
         r = Reader(body)
 
     players = _parse_players(r.block(), minor)
-    r.block()  # GlobalGameSettings
+    ggs = r.block()  # GlobalGameSettings: speed, objective, start wares, locked teams, exploration, team view, random start
+    random_start = bool(ggs.raw(7)[6]) if len(ggs.d) >= 7 else None
     seed = r.u32()
     map_path = r.long_string()
-    start_gf = 0
+    start_gf, map_data = 0, None
     if map_type == "OldMap":
-        r.u32()
-        r.raw(r.u32())
+        usize = r.u32()
+        map_data = (usize, r.raw(r.u32()))
         r.u32()
         r.raw(r.u32())
     else:
@@ -450,7 +453,7 @@ def load_replay(path: str) -> Replay:
             break
 
     return Replay(path, f"{major}.{minor}", revision, save_time, map_name, names, map_type, last_gf,
-                  start_gf, players, seed, map_path, commands, chats, checksums, errors)
+                  start_gf, players, seed, map_path, commands, chats, checksums, errors, map_data, random_start)
 
 
 if __name__ == "__main__":

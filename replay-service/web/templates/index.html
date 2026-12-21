@@ -1,22 +1,31 @@
 {% extends "base.html" %}
 {% block head %}<script src="{{ url_for('static', filename='upload.js') }}" defer></script>{% endblock %}
 {% block main %}
-<h1>Replays auswerten</h1>
+<h1>Replays und Karten auswerten</h1>
 <p class="lead">Lade ein Replay aus Return to the Roots hoch. Die Partie wird nachgespielt, danach bekommst du einen
-Report zu Wirtschaft, Militär und Spielstil aller Spieler.</p>
+Report zu Wirtschaft, Militär und Spielstil aller Spieler. Oder lass eine Karte analysieren: Übersichtsbild mit
+Bodenschätzen und ein Vergleich der Startpositionen.</p>
 
 {% if closed %}<p class="panel note">Zurzeit werden keine Uploads angenommen. Fertige Reports bleiben erreichbar.</p>
 {% elif not online %}<p class="panel note">Die Auswertung pausiert gerade. Du kannst trotzdem hochladen: Dein Auftrag
 wartet und startet von selbst, sobald es weitergeht.</p>{% endif %}
 <form id="form" class="panel" data-max-files="{{ max_files }}" data-max-mb="{{ max_mb }}">
+  <fieldset class="mode">
+    <legend class="sr">Was soll ausgewertet werden?</legend>
+    <label><input type="radio" name="kind" value="replay" checked> Partie auswerten</label>
+    <label><input type="radio" name="kind" value="map"> Karte analysieren</label>
+  </fieldset>
   <label id="drop" for="file">
-    <strong>Replays auswählen</strong>
+    <strong id="pick">Replays auswählen</strong>
     <span>oder hierher ziehen</span>
     <input id="file" type="file" name="replays" accept=".rpl" multiple>
   </label>
-  <p class="note">Wurde die Partie gespeichert und später fortgesetzt? Dann wähle alle Teile aus, sie werden zu einem
+  <p class="note" data-kind="replay">Wurde die Partie gespeichert und später fortgesetzt? Dann wähle alle Teile aus, sie werden zu einem
   Report zusammengefügt. Verschiedene Partien bekommen je einen eigenen Report.
   Höchstens {{ max_files }} Dateien, zusammen {{ max_mb }} MB.</p>
+  <p class="note" data-kind="map" hidden>Eine Kartendatei (.swd, .wld, z. B. aus dem Ordner MAPS) oder ein Replay, das die Karte
+  enthält. Bei fortgesetzten Partien steckt die Karte nur im Replay vom Anfang. Aus einem Replay werden auch die
+  Spielernamen übernommen.</p>
   <ul id="list" class="files" hidden></ul>
   <p id="error" class="error" role="alert" hidden></p>
   <div class="actions">

@@ -5,8 +5,8 @@ Wertet Replays von [Return to the Roots](https://www.rttr.info/) aus, der Neuauf
 | Ordner | Inhalt |
 |---|---|
 | [replay-analyzer](replay-analyzer/README.md) | Liest Replays (`.rpl`), spielt sie ohne Grafik nach und erzeugt HTML-Reports: Wirtschaft, Militär, Logistik, Spielstil, Wendepunkte, dazu Spielerkarriere und Eröffnungsvergleich |
-| [replay-service](replay-service/README.md) | Webseite dazu in Docker: Replays hochladen, Warteschlange, Report ansehen oder herunterladen. Baut die passende RTTR-Version bei Bedarf selbst |
-| map-analysis | Zeichnet Gelände, Rohstoffe und Bauplätze einer Karte |
+| [replay-service](replay-service/README.md) | Webseite dazu in Docker: Replays oder Karten hochladen, Warteschlange, Report ansehen oder herunterladen. Baut die passende RTTR-Version bei Bedarf selbst |
+| [map-analysis](map-analysis/README.md) | Analysiert eine Karte oder die Karte aus einem Replay: Übersichtsbild mit Bodenschätzen, Vergleich der Startpositionen |
 
 ## Schnellstart
 

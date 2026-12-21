@@ -1,7 +1,7 @@
 """Analyses one job from the spool directory, then exits (Docker restarts the container with a clean state).
 
 Protocol (all inside SPOOL_DIR, written by worker/worker.py unless noted):
-    in/job.json            {"token": str, "files": [name, ...]}   appears atomically by rename
+    in/job.json            {"token": str, "files": [name, ...], "kind": "replay" | "map"}   appears atomically by rename
     in/<index>/<name>      the uploaded replays
     started                token of the job being worked on        (written here)
     progress.json          {"token", "step", "pct"}                (written here)
@@ -26,6 +26,7 @@ import traceback
 SPOOL = os.environ.get("SPOOL_DIR", "/spool")
 ENGINES = os.environ.get("ENGINES_DIR", "/engines")
 ANALYZER = os.environ.get("ANALYZER_DIR", "/opt/analyzer")
+MAPS = os.environ.get("MAPS_DIR", "/opt/maps")
 SIM_TIMEOUT = int(os.environ.get("SIM_TIMEOUT", 60 * 60))
 JOB_TIMEOUT = int(os.environ.get("JOB_TIMEOUT", 120 * 60))
 MAX_GAME_HOURS = 48  # per replay
@@ -167,6 +168,36 @@ def analyse_job(job, out_dir):
     return reports
 
 
+MAP_STEPS = {"Karte lesen": 5, "Bauplätze berechnen": 15, "Laufwege berechnen": 45, "Übersichtsbild zeichnen": 70}
+
+
+def analyse_map(job, out_dir):
+    """Map analysis of one .swd/.wld file or of the map inside a replay. Needs no engine."""
+    sys.path[:0] = [ANALYZER, MAPS]
+    import map_report
+    import rttr_map
+
+    if POSIX:
+        limits()  # the map is parsed in this process
+    progress = Progress(job["token"])
+    name = job["files"][0]
+    with open(os.path.join(IN, "0", name), "rb") as f:
+        data = f.read()
+    try:
+        page, info = map_report.build(data, name, lambda step: progress.set(step, MAP_STEPS.get(step, 0), True))
+    except rttr_map.MapError as e:
+        raise UserError(f"{name}: {e}") from e
+    except MemoryError as e:
+        raise UserError(f"{name}: Die Karte ist zu groß.") from e
+    except Exception as e:  # noqa: BLE001 - any parser error means a broken or foreign file
+        traceback.print_exc()
+        raise UserError(f"{name}: Die Datei ist beschädigt oder keine lesbare Karte.") from e
+    progress.set("Report speichern", 95, True)
+    with open(os.path.join(out_dir, "0.html"), "w", encoding="utf-8") as f:
+        f.write(page)
+    return [{"kind": "map", "parts": [name], "file": "0.html", **info}]
+
+
 def child():
     with open(os.path.join(IN, "job.json"), encoding="utf-8") as f:
         job = json.load(f)
@@ -174,7 +205,7 @@ def child():
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     try:
-        reports = analyse_job(job, work)
+        reports = (analyse_map if job.get("kind") == "map" else analyse_job)(job, work)
         ok = any("file" in r for r in reports)
         publish(job["token"], ok, reports, None if ok else "; ".join(r["error"] for r in reports), work)
     except UserError as e:

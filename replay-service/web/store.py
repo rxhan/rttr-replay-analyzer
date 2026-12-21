@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     reports TEXT NOT NULL DEFAULT '[]',
     worker INTEGER, lease TEXT, lease_until REAL,   -- who works on it, see worker_api.py
     attempts INTEGER NOT NULL DEFAULT 0,
-    priority INTEGER NOT NULL DEFAULT 0    -- set by the operator, higher goes first
+    priority INTEGER NOT NULL DEFAULT 0,   -- set by the operator, higher goes first
+    kind TEXT NOT NULL DEFAULT 'replay'    -- replay: analyse games, map: analyse the map of one file
 );
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status, seq);
 CREATE INDEX IF NOT EXISTS jobs_ip ON jobs(ip_hash, created);
@@ -71,7 +72,8 @@ def init():
         db.execute("BEGIN IMMEDIATE")  # older databases
         have = {r["name"] for r in db.execute("PRAGMA table_info(jobs)")}
         for col in ("worker INTEGER", "lease TEXT", "lease_until REAL", "attempts INTEGER NOT NULL DEFAULT 0",
-                    "priority INTEGER NOT NULL DEFAULT 0"):
+                    "priority INTEGER NOT NULL DEFAULT 0",
+                    "kind TEXT NOT NULL DEFAULT 'replay'"):
             if col.split()[0] not in have:
                 db.execute(f"ALTER TABLE jobs ADD COLUMN {col}")
         db.execute("COMMIT")

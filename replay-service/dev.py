@@ -29,7 +29,7 @@ def main():
     for d in [engines, *spools]:
         os.makedirs(d, exist_ok=True)
     env = dict(os.environ, DATA_DIR=data, ENGINES_DIR=engines, SPOOL_DIRS=",".join(spools), PYTHONUNBUFFERED="1",
-               ANALYZER_DIR=os.path.join(HERE, "..", "replay-analyzer"))
+               ANALYZER_DIR=os.path.join(HERE, "..", "replay-analyzer"), MAPS_DIR=os.path.join(HERE, "..", "map-analysis"))
     if os.name == "nt" and os.path.isdir(WINDOWS_BUILD):
         target = os.path.join(engines, WINDOWS_REV)
         os.makedirs(target, exist_ok=True)
