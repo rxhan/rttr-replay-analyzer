@@ -442,7 +442,7 @@ def render_resources(m, title=None, mark=None, labels=None):
         return tuple(int((v * 0.65 + gr * 0.35) * 0.85) for v in c)
 
     tcol = {t: mute(v["color"]) for t, v in m.terr.items()}
-    S, pad, top, legend_h = 6, 40, 90, 150
+    S, pad, top, legend_h = 6, 40, 90, 400  # the unused part of the legend is cut off at the end
     scr = lambda x, y: (pad + x * S + (S / 2 if y & 1 else 0), top + y * S * 0.86)  # noqa: E731
     img = Image.new("RGB", (max(int(W * S + S) + 2 * pad, 1320), int(H * S * 0.86 + S) + top + pad + legend_h), (20, 20, 24))
     d = ImageDraw.Draw(img)
@@ -502,23 +502,27 @@ def render_resources(m, title=None, mark=None, labels=None):
            + (f"Rot umkreist: {mark}.  " if mark else "") + f"Farbige Punktlinie = Startgebiet (Radius {START_RADIUS}).",
            font=font(15), fill=(200, 200, 200))
 
-    ly = int(H * S * 0.86 + S) + top + 20; lx = pad
-
-    def item(x, y, drawfn, text):
-        drawfn(x + 10, y + 10); d.text((x + 26, y + 1), text, font=font(16), fill=(230, 230, 230))
-    for col, (k, c) in enumerate(RCOL.items()):
-        item(lx + col * 300, ly, lambda X, Y, c=c, k=k: d.ellipse(
-            [X - 7, Y - 7, X + 7, Y + 7], fill=c, outline=(0, 0, 0) if k != "Kohle" else (200, 200, 200)),
-            f"{k}: {cnt[k]} Punkte, Summe {amount[k]}")
-    item(lx, ly + 34, lambda X, Y: d.ellipse([X - 4, Y - 4, X + 4, Y + 4], fill=FISH), f"Fisch: {len(fish)} Punkte")
-    col = 1
-    for a, c in ACOL.items():
-        if not acnt[a]:
-            continue
-        item(lx + col * 220 + 80, ly + 34, lambda X, Y, c=c: d.polygon([(X, Y - 8), (X + 7, Y + 5), (X - 7, Y + 5)],
-                                                                      fill=c, outline=(0, 0, 0)), f"{ANIMALS[a]}: {acnt[a]}")
-        col += 1
-    item(lx, ly + 68, harbor_mark, f"Hafenplatz: {len(harbors)}")
-    d.text((lx, ly + 104), "Wild = Startpositionen der Tiere laut Karte (sie laufen im Spiel umher). "
+    # legend: rows of items, each as wide as its text, wrapped at the edge of the picture
+    f16, gap = font(16), 34
+    rows = [[(lambda X, Y, c=c, k=k: d.ellipse([X - 7, Y - 7, X + 7, Y + 7], fill=c,
+                                              outline=(0, 0, 0) if k != "Kohle" else (200, 200, 200)),
+              f"{k}: {cnt[k]} Punkte, Summe {amount[k]}") for k, c in RCOL.items()],
+            [(lambda X, Y: d.ellipse([X - 4, Y - 4, X + 4, Y + 4], fill=FISH), f"Fisch: {len(fish)} Punkte")]
+            + [(lambda X, Y, c=c: d.polygon([(X, Y - 8), (X + 7, Y + 5), (X - 7, Y + 5)], fill=c, outline=(0, 0, 0)),
+                f"{ANIMALS[a]}: {acnt[a]}") for a, c in ACOL.items() if acnt[a]],
+            [(harbor_mark, f"Hafenplatz: {len(harbors)}")]]
+    y = int(H * S * 0.86 + S) + top + 20
+    for row in rows:
+        x = pad
+        for drawfn, text in row:
+            w = 26 + f16.getlength(text) + 40
+            if x > pad and x + w > img.size[0] - pad:
+                x, y = pad, y + gap
+            drawfn(x + 10, y + 10)
+            d.text((x + 26, y + 1), text, font=f16, fill=(230, 230, 230))
+            x += w
+        y += gap
+    d.text((pad, y + 2), "Wild = Startpositionen der Tiere laut Karte (sie laufen im Spiel umher). "
            "Grundwasser ist nicht dargestellt.", font=font(14), fill=(170, 170, 170))
+    img = img.crop((0, 0, img.size[0], y + 2 + 40))
     return img
