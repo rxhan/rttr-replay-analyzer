@@ -25,7 +25,7 @@ Browser ─► proxy ─┬► web ────┐                ┌── work
 
 - **worker**: holt Aufträge ab, verteilt sie auf die Sandboxen und liefert die Reports ab.
 - **sandbox**: liest und simuliert die Replays, analysiert Karten. Kein Netz, keine Datenbank, kein Token, schreibgeschütztes System, begrenzter Speicher. Beendet sich nach jedem Auftrag und startet leer neu.
-- **builder**: baut `replay-stats` für jede RTTR-Revision, die zum ersten Mal hochgeladen wird, in das Volume `engines`. Nur Commits aus Branches und Tags des offiziellen Repositorys ab v0.9.5. Bekommt vom worker nur die Revision, nie Replays.
+- **builder**: baut `replay-stats` für jede RTTR-Revision, die zum ersten Mal hochgeladen wird, in das Volume `engines`. Nur Commits ab v0.9.5 aus Branches und Tags des offiziellen Repositorys oder, falls dort nicht vorhanden, des Forks [rxhan/s25client](https://github.com/rxhan/s25client). Pull Requests zählen nicht. Bekommt vom worker nur die Revision, nie Replays.
 
 Mehrere Teile einer Partie werden automatisch erkannt und zusammengefügt; verschiedene Partien in einem Upload ergeben je einen Report. Replays werden nach der Auswertung auf beiden Seiten gelöscht, Reports nach 30 Tagen. Schlägt eine Auswertung fehl, bleiben die Replays höchstens 3 Tage auf der Webseite, damit sie wiederholt werden kann (`KEEP_FAILED_DAYS`; zusammen höchstens 500 MB, die ältesten gehen zuerst). IP-Adressen werden nur als Pseudonym für das Upload-Limit gespeichert, höchstens etwa zwei Stunden oder bis der Auftrag fertig ist. Das Zugriffsprotokoll des proxy enthält nur gekürzte Adressen und keine Links zu Reports. Der worker erfährt keine IP-Adressen.
 
@@ -67,7 +67,7 @@ Dann `docker compose up -d --build`, und `docker compose logs worker` meldet `co
 - **Worker aus oder ohne Netz:** Uploads bleiben möglich, die Seite zeigt, dass der Auftrag wartet. Meldet sich ein Worker zwei Minuten nicht, darf ein anderer den Auftrag übernehmen. Kommt der erste vorher zurück, liefert er einfach ab. Nach drei abgebrochenen Versuchen gilt der Auftrag als fehlgeschlagen. Geplantes Stoppen gibt laufende Aufträge sofort zurück und zählt nicht als Versuch.
 - **Mehrere Worker:** je Rechner ein eigenes Token. Jeder bekommt nur Aufträge, deren RTTR-Version er schon hat, und baut fehlende selbst.
 - **Token verwalten:** `python workers.py list` und `python workers.py remove <name>` (gilt sofort). Auf dem Server liegt nur ein Hash.
-- **Vertrauen:** Wer den öffentlichen Server übernimmt, kann dem Worker nur Dateien und Revisionsnummern schicken. Dateien öffnet nur die Sandbox, gebaut werden nur offizielle Stände. Wer ein Worker-Token hat, kann wartende Replays lesen und falsche Reports abliefern, erreicht aber weder Datenbank noch fertige Reports.
+- **Vertrauen:** Wer den öffentlichen Server übernimmt, kann dem Worker nur Dateien und Revisionsnummern schicken. Dateien öffnet nur die Sandbox, gebaut werden nur Stände aus dem offiziellen Repository und dem Fork. Wer dort in einen Branch schreiben darf, bestimmt also Code, der im builder und in der Sandbox läuft. Wer ein Worker-Token hat, kann wartende Replays lesen und falsche Reports abliefern, erreicht aber weder Datenbank noch fertige Reports.
 - Über `http://` verweigert der Worker die Arbeit, weil das Token sonst lesbar wäre. Für Tests im eigenen Netz: `ALLOW_HTTP=1`.
 
 Die Schnittstelle ist in [web/worker_api.py](web/worker_api.py) beschrieben.
@@ -160,13 +160,15 @@ docker compose run --rm --no-deps -v "$PWD/tests:/tests:ro" -v "$PWD/../replays:
 
 Ein Upload mit unbekannter Revision wartet (`waiting_engine`), der worker erfährt das beim nächsten Abgleich und legt die Revision in `requests` ab, der builder baut sie (auf 3 Kernen etwa 8 Minuten), danach startet der Auftrag von selbst. Höchstens `BUILDS_PER_DAY` Builds am Tag, bis zu drei Versuche je Version. Eine Version belegt etwa 35 MB.
 
+Stände aus dem Fork müssen dort in einem Branch oder Tag stehen. Wird ein Branch gelöscht oder umgeschrieben, bevor die Version einmal gebaut wurde, ist sie nicht mehr zu finden. Eine andere Ausweichquelle lässt sich beim builder über `ENGINE_FORK` angeben. Aus welcher Quelle ein Stand kam, steht in `engine.json`.
+
 ```bash
 docker compose logs builder                                               # Verlauf
 docker compose exec builder sh -c 'tail -n 40 /cache/logs/*.log'          # Build-Protokolle
 docker compose exec builder bash /opt/engine/build_engine.sh <revision>   # von Hand
 ```
 
-Eine Quelle passt für alle Versionen: `replay-stats/compat.h` gleicht Unterschiede der Schnittstelle aus, `camelcase.sed` benennt für Stände nach `ef9709b6` die Methoden um. Die Patches in `patches/default` gelten bis `ef9709b6`, die in `patches/camelcase` danach, ein Ordner `patches/<rev8>` hat Vorrang. Passt eine neue Version nicht mehr, werden ihre Uploads nach dem dritten Versuch abgelehnt; nach einer Korrektur das Image neu bauen und in der Verwaltung „Erneut bauen“ wählen (sonst nach einem Tag von selbst).
+Eine Quelle passt für alle Versionen: `replay-stats/compat.h` gleicht Unterschiede der Schnittstelle aus, `camelcase.sed` benennt für Stände nach `ef9709b6` die Methoden um. Die Patches in `patches/default` gelten bis `ef9709b6`, die in `patches/camelcase` danach, `default-fork` und `camelcase-fork` für Stände des Forks mit eigener Prüfung in `AddGC`, ein Ordner `patches/<rev8>` hat Vorrang. Passt eine neue Version nicht mehr, werden ihre Uploads nach dem dritten Versuch abgelehnt; nach einer Korrektur das Image neu bauen und in der Verwaltung „Erneut bauen“ wählen (sonst nach einem Tag von selbst).
 
 Geprüft mit echten Replays (Prüfsummen im Replay gegen die Nachsimulation, Ergebnis siehe unten):
 

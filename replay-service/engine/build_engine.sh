@@ -3,7 +3,8 @@
 # Result: /engines/<rev8>/{bin/replay-stats,lib/*,share/s25rttr/RTTR,engine.json}
 set -euo pipefail
 
-REPO=https://github.com/Return-To-The-Roots/s25client.git
+REPO=${ENGINE_REPO:-https://github.com/Return-To-The-Roots/s25client.git}
+FORK=${ENGINE_FORK:-https://github.com/rxhan/s25client.git} # searched if the official repository lacks the revision
 OLDEST=397f2b2315e997504d4958bfbdea0af815ce559a # v0.9.5, replay format 7
 HERE=$(dirname "$(readlink -f "$0")")
 ENGINES=${ENGINES_DIR:-/engines}
@@ -27,14 +28,25 @@ GIT_CACHE=$CACHE/s25client.git
 [[ -d $GIT_CACHE ]] || git init --quiet --bare "$GIT_CACHE"
 # Only branches and tags of the official repository; never pull request refs
 git -C "$GIT_CACHE" fetch --prune --tags "$REPO" '+refs/heads/*:refs/heads/*'
-FULL=$(git -C "$GIT_CACHE" rev-parse --verify --quiet "$REV^{commit}") ||
-    fail "Diese RTTR-Version stammt nicht aus dem offiziellen Repository."
-[[ -n $(git -C "$GIT_CACHE" for-each-ref --contains "$FULL" --count=1 refs/heads refs/tags) ]] ||
-    fail "Diese RTTR-Version stammt nicht aus dem offiziellen Repository."
+find_commit() { # <ref prefix>: sets FULL if REV is a tag there or a commit contained in its branches or tags
+    local name=$REV
+    [[ $REV == v* ]] && name=$1/tags/$REV
+    FULL=$(git -C "$GIT_CACHE" rev-parse --verify --quiet "$name^{commit}") &&
+        [[ -n $(git -C "$GIT_CACHE" for-each-ref --contains "$FULL" --count=1 "$1/heads" "$1/tags") ]]
+}
+SOURCE=$REPO
+if ! find_commit refs; then
+    # Kept under refs/fork, so the fork can never replace an official branch or tag. No pull requests here either:
+    # anyone can open one. If the fork cannot be reached, the build stops here and is tried again later.
+    git -C "$GIT_CACHE" fetch --prune --no-tags "$FORK" '+refs/heads/*:refs/fork/heads/*' '+refs/tags/*:refs/fork/tags/*'
+    SOURCE=$FORK
+    find_commit refs/fork ||
+        fail "Diese RTTR-Version ist weder im offiziellen Repository noch im Fork von rxhan zu finden."
+fi
 REV8=${FULL:0:8}
 git -C "$GIT_CACHE" merge-base --is-ancestor "$OLDEST" "$FULL" ||
     fail "Diese RTTR-Version ist zu alt. Unterstützt werden Versionen ab v0.9.5."
-echo "== Baue $FULL"
+echo "== Baue $FULL aus $SOURCE"
 
 SRC=$WORK/src
 # The directory changes with every build, the cache should still work
@@ -47,7 +59,8 @@ mapfile -t MODULES < <(git -C "$SRC" config -f "$SRC/.gitmodules" --get-regexp '
 git -C "$SRC" submodule update --init --recursive --jobs 4 -- "${MODULES[@]}"
 
 # The first set of patches that fits is used: patches/<rev8> (special cases), default (up to ef9709b6),
-# camelcase (after the renaming of all methods). s25client.patch belongs to the main repository,
+# camelcase (after the renaming of all methods), the same two for the fork, whose AddGC has a check of its own.
+# s25client.patch belongs to the main repository,
 # external__<name>.patch to external/<name>, for compilers and libraries newer than the RTTR version.
 apply_patch() { # <dir> <patch>
     if git -C "$1" apply --check "$2" 2>/dev/null; then
@@ -57,7 +70,7 @@ apply_patch() { # <dir> <patch>
     fi
 }
 SET=
-for s in "$REV8" default camelcase; do
+for s in "$REV8" default camelcase default-fork camelcase-fork; do
     if [[ -f $HERE/patches/$s/s25client.patch ]] && apply_patch "$SRC" "$HERE/patches/$s/s25client.patch"; then
         SET=$s
         break
@@ -101,7 +114,7 @@ ldd "$BIN" | awk '$3 ~ /^\// {print $3}' | grep -vE '/(libc|libm|libdl|librt|lib
     xargs -r cp -L -t "$OUT/lib"
 (cd "$SRC/data" && tar c --exclude=RTTR/MAPS --exclude=RTTR/MUSIC RTTR) | tar x -C "$OUT/share/s25rttr"
 cat > "$OUT/engine.json" <<J
-{"revision": "$FULL", "commit_date": "$(git -C "$SRC" show -s --format=%cI "$FULL")", "built": "$(date -u +%FT%TZ)"}
+{"revision": "$FULL", "source": "$SOURCE", "commit_date": "$(git -C "$SRC" show -s --format=%cI "$FULL")", "built": "$(date -u +%FT%TZ)"}
 J
 # Does it start? (no arguments -> usage text and exit code 1)
 USAGE=$(LD_LIBRARY_PATH=$OUT/lib "$OUT/bin/replay-stats" 2>&1 || true)
